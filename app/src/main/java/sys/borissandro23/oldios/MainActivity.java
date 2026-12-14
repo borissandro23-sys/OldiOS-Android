@@ -117,7 +117,7 @@ public class MainActivity extends Activity {
                 c.setReadTimeout(20000);
                 c.setRequestProperty("Accept", "application/json");
                 try (InputStream in = c.getInputStream()) {
-                    byte[] data = in.readAllBytes();
+                    byte[] data = readFully(in);
                     JSONObject response = new JSONObject(new String(data, java.nio.charset.StandardCharsets.UTF_8));
                     JSONArray all = response.optJSONArray("firmwares");
                     if (all == null || all.length() == 0) throw new Exception("Список прошивок пуст.");
@@ -188,6 +188,10 @@ public class MainActivity extends Activity {
                 long expected = fw.optLong("filesize", -1);
                 try (InputStream in = new BufferedInputStream(c.getInputStream());
                      FileOutputStream out = new FileOutputStream(target)) {
+                    String finalHost = c.getURL().getHost().toLowerCase();
+                    if (!finalHost.equals("apple.com") && !finalHost.endsWith(".apple.com")) {
+                        throw new Exception("Перенаправление на посторонний домен запрещено: " + finalHost);
+                    }
                     byte[] buffer = new byte[1024 * 1024];
                     long total = 0;
                     int count;
@@ -220,7 +224,7 @@ public class MainActivity extends Activity {
         });
     }
 
-    private String sha1(File file) throws Exception {
+    private byte[] readFully(InputStream in) throws Exception {\n        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();\n        byte[] buffer = new byte[8192];\n        int n;\n        while ((n = in.read(buffer)) != -1) out.write(buffer, 0, n);\n        return out.toByteArray();\n    }\n\n    private String sha1(File file) throws Exception {
         MessageDigest digest = MessageDigest.getInstance("SHA-1");
         try (InputStream in = new BufferedInputStream(new java.io.FileInputStream(file))) {
             byte[] buffer = new byte[1024 * 1024];
@@ -290,7 +294,7 @@ public class MainActivity extends Activity {
                 c.setReadTimeout(15000);
                 c.setRequestProperty("Accept", "application/vnd.github+json");
                 try (InputStream in = c.getInputStream()) {
-                    JSONObject release = new JSONObject(new String(in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8));
+                    JSONObject release = new JSONObject(new String(readFully(in), java.nio.charset.StandardCharsets.UTF_8));
                     String latest = release.optString("tag_name", "");
                     JSONArray assets = release.optJSONArray("assets");
                     String apkUrl = null;
