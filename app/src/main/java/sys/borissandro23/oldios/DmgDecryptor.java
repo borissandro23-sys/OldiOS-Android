@@ -42,8 +42,12 @@ public final class DmgDecryptor {
             throw new GeneralSecurityException("DMG is too small to contain a v1 encrypted image.");
         }
         long payloadLength = inputLength - V1_FOOTER_SIZE;
-        if ((payloadLength % CHUNK_SIZE) != 0) {
-            throw new GeneralSecurityException("Encrypted payload is not aligned to 4096-byte VFDecrypt chunks.");
+        // The reference vfdecrypt implementation reads only complete 4096-byte
+        // chunks (fread(..., CHUNK_SIZE, 1, ...)); any final short tail is ignored.
+        // Match that behavior rather than rejecting otherwise valid images.
+        long decryptLength = payloadLength - (payloadLength % CHUNK_SIZE);
+        if (decryptLength == 0) {
+            throw new GeneralSecurityException("Encrypted DMG contains no complete 4096-byte data chunks.");
         }
 
         try (RandomAccessFile in = new RandomAccessFile(input, "r");
@@ -68,7 +72,7 @@ public final class DmgDecryptor {
 
             long processed = 0;
             long chunkIndex = 0;
-            while (processed < payloadLength) {
+            while (processed < decryptLength) {
                 in.readFully(encrypted);
                 counter[0] = (byte) (chunkIndex >>> 24);
                 counter[1] = (byte) (chunkIndex >>> 16);
@@ -84,8 +88,8 @@ public final class DmgDecryptor {
 
                 processed += CHUNK_SIZE;
                 chunkIndex++;
-                if (progress != null && (chunkIndex % 256 == 0 || processed == payloadLength)) {
-                    progress.onProgress(processed, payloadLength);
+                if (progress != null && (chunkIndex % 256 == 0 || processed == decryptLength)) {
+                    progress.onProgress(processed, decryptLength);
                 }
             }
             out.getFD().sync();
