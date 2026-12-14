@@ -9,9 +9,10 @@ The initial Android app includes:
 - Download of firmware files only from Apple CDN hosts.
 - File-size and SHA-1 verification when metadata provides those values.
 - ZIP extraction into the app's private storage with path traversal and extraction-size checks.
+- Legacy VFDecrypt v1 root-filesystem DMG decryption for iPhone4,1 / iOS 6.1.3 / build 10B329, using the published 36-byte AES-128 + HMAC-SHA1 key material.
 - A best-effort GitHub Releases update check.
 
-The app does not flash a physical device. IPSW ZIP extraction does not yet unpack or interpret inner DMG, AEA, APFS, kernelcache, or dyld formats. Those need dedicated parsers and extractors.
+The app does not flash a physical device. The firmware screen can extract the IPSW ZIP and decrypt the matching legacy rootfs DMG for iPhone4,1 / build 10B329. Decryption produces a DMG image; mounting/parsing its HFS+ filesystem and extracting `/Applications`, Frameworks, and dyld caches are separate stages and are not implemented yet. AEA and APFS support are also not implemented.
 
 ## Build the Android APK
 
