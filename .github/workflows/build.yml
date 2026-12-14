@@ -72,11 +72,12 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v0.1.${{ github.run_number }}
-          name: OldiOS-Android v0.1.${{ github.run_number }}
+          name: OldiOS-Android v0.1.${{ github.run_number }} (Pre-release)
           body: |
-            Автоматическая сборка OldiOS-Android из commit ${{ github.sha }}.
+            Тестовая предварительная сборка OldiOS-Android из commit ${{ github.sha }}.\n\nЭто Pre-release: возможны ошибки и неполная функциональность.
 
             APK подписан тестовым debug-ключом Android и предназначен для установки и проверки.
           files: OldiOS-Android-v0.1.${{ github.run_number }}.apk
-          make_latest: true
+          prerelease: true
+          make_latest: false
           generate_release_notes: true
