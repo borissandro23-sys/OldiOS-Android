@@ -36,6 +36,7 @@ import java.util.zip.ZipInputStream;
 
 public class MainActivity extends Activity {
     private static final int PICK_MACHO_REQUEST = 6201;
+    private static final int PICK_DYLIB_REQUEST = 6202;
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private LinearLayout page;
     private TextView status;
@@ -45,6 +46,7 @@ public class MainActivity extends Activity {
     private int selectedFirmware = -1;
     private File downloadedIpsw;
     private String screen = "home";
+    private String lastKernelReport = "";
 
     private final int BG = 0xFF10141D;
     private final int CARD = 0xFF1C2431;
@@ -242,12 +244,35 @@ public class MainActivity extends Activity {
         addText(c, "Проверка исполняемого файла", 17, WHITE, true);
         addText(c, "Выбери бинарный файл из папки .app. Загрузчик проверит архитектуру, сегменты, права памяти и начальные ARM-регистры.", 14, MUTED, false);
         button(c, "Выбрать Mach-O файл", v -> chooseMachO());
-        status = text("Код приложения iOS на этом этапе не запускается.", 14, MUTED, false);
+        kernelCopyButton = button(c, "Скопировать отчёт", v -> copyKernelReport());
+        kernelCopyButton.setEnabled(!lastKernelReport.isEmpty());
+        button(c, "Проверить dylib зависимости", v -> chooseDylibs());
+        status = text(lastKernelReport.isEmpty()
+            ? "Код приложения iOS на этом этапе не запускается."
+            : lastKernelReport, 14, MUTED, false);
         c.addView(status);
 
         LinearLayout note = card(page);
         addText(note, "Текущий этап", 16, WHITE, true);
-        addText(note, "Загрузка виртуального образа и разбор LC_UNIXTHREAD. dyld, системные вызовы BSD/Mach и запуск ARM-инструкций ещё разрабатываются.", 13, MUTED, false);
+        addText(note, "Начальная проверка выбранных dylib: архитектура и тип MH_DYLIB. Полный поиск зависимостей, relocation, binding и запуск ARM-кода ещё разрабатываются.", 13, MUTED, false);
+    }
+
+    private Button kernelCopyButton;
+
+    private void copyKernelReport() {
+        if (lastKernelReport.isEmpty()) return;
+        android.content.ClipboardManager clipboard =
+            (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+        clipboard.setPrimaryClip(android.content.ClipData.newPlainText("iKernel-6", lastKernelReport));
+        setKernelStatus("Отчёт скопирован в буфер обмена.");
+    }
+
+    private void chooseDylibs() {
+        Intent picker = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        picker.addCategory(Intent.CATEGORY_OPENABLE);
+        picker.setType("*/*");
+        picker.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+        startActivityForResult(picker, PICK_DYLIB_REQUEST);
     }
 
     private void chooseMachO() {
@@ -486,10 +511,15 @@ public class MainActivity extends Activity {
 
     @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode != PICK_MACHO_REQUEST || resultCode != RESULT_OK ||
-                data == null || data.getData() == null) return;
+        if (resultCode != RESULT_OK || data == null) return;
+        if (requestCode == PICK_DYLIB_REQUEST) {
+            inspectSelectedDylibs(data);
+            return;
+        }
+        if (requestCode != PICK_MACHO_REQUEST || data.getData() == null) return;
 
         Uri selected = data.getData();
+        lastKernelReport = "";
         setKernelStatus("Копирую выбранный файл в кеш приложения…");
         worker.execute(() -> {
             File temp = new File(getCacheDir(), "ikernel6-selected.macho");
@@ -508,12 +538,64 @@ public class MainActivity extends Activity {
                 }
                 setKernelStatus("Проверяю заголовок, сегменты и ARM-контекст…");
                 String report = NativeRuntime.inspectExecutable(temp.getAbsolutePath());
+                lastKernelReport = report;
+                if (kernelCopyButton != null) runOnUiThread(() -> kernelCopyButton.setEnabled(true));
                 setKernelStatus(report);
             } catch (Exception e) {
                 temp.delete();
                 setKernelStatus("Ошибка загрузки Mach-O: " + e.getMessage());
             }
         });
+    }
+
+    private void inspectSelectedDylibs(Intent data) {
+        if (lastKernelReport.isEmpty()) {
+            setKernelStatus("Сначала выбери основной Mach-O файл.");
+            return;
+        }
+        setKernelStatus("Проверяю выбранные dylib…");
+        worker.execute(() -> {
+            StringBuilder report = new StringBuilder("DYLD · ПРОВЕРКА БИБЛИОТЕК\\n");
+            int count = 0;
+            try {
+                if (data.getClipData() != null) {
+                    android.content.ClipData clip = data.getClipData();
+                    for (int i = 0; i < clip.getItemCount(); i++) {
+                        Uri uri = clip.getItemAt(i).getUri();
+                        report.append(inspectDylibUri(uri)).append("\\n");
+                        count++;
+                    }
+                } else if (data.getData() != null) {
+                    report.append(inspectDylibUri(data.getData())).append("\\n");
+                    count++;
+                }
+                if (count == 0) report.append("Файлы не выбраны.");
+                report.append("\\nПроверены заголовки и тип MH_DYLIB. Relocation и symbol binding пока не выполняются.");
+                lastKernelReport += "\\n\\n" + report;
+                setKernelStatus(lastKernelReport);
+            } catch (Exception e) {
+                setKernelStatus("Ошибка проверки dylib: " + e.getMessage());
+            }
+        });
+    }
+
+    private String inspectDylibUri(Uri uri) throws Exception {
+        File temp = new File(getCacheDir(), "ikernel6-dylib-check.macho");
+        try (InputStream in = getContentResolver().openInputStream(uri);
+             FileOutputStream out = new FileOutputStream(temp)) {
+            if (in == null) throw new Exception("Не удалось открыть выбранный файл.");
+            byte[] buffer = new byte[32768];
+            long total = 0;
+            int n;
+            while ((n = in.read(buffer)) != -1) {
+                total += n;
+                if (total > 128L * 1024 * 1024) throw new Exception("Файл больше 128 МБ.");
+                out.write(buffer, 0, n);
+            }
+        }
+        String result = NativeRuntime.inspectDylib(temp.getAbsolutePath());
+        temp.delete();
+        return uri.getLastPathSegment() + ": " + result;
     }
 
     @Override public void onBackPressed() {

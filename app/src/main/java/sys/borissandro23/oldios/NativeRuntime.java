@@ -30,5 +30,12 @@ public final class NativeRuntime {
         }
     }
 
+    public static String inspectDylib(String path) {
+        if (!AVAILABLE) return "ikernel-6 native library unavailable: " + LOAD_ERROR;
+        try { return inspectDylibNative(path); }
+        catch (UnsatisfiedLinkError e) { return "JNI method unavailable: " + e.getMessage(); }
+    }
+
+    private static native String inspectDylibNative(String path);
     private static native String inspectExecutableNative(String path);
 }

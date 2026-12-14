@@ -37,6 +37,32 @@ std::string protection_name(std::uint32_t protection) {
 } // namespace
 
 extern "C" JNIEXPORT jstring JNICALL
+Java_sys_borissandro23_oldios_NativeRuntime_inspectDylibNative(
+    JNIEnv* env, jclass, jstring java_path) {
+    if (java_path == nullptr) return make_string(env, "Путь не задан.");
+    const char* chars = env->GetStringUTFChars(java_path, nullptr);
+    if (chars == nullptr) return nullptr;
+    const std::string path(chars);
+    env->ReleaseStringUTFChars(java_path, chars);
+    std::ifstream input(path, std::ios::binary);
+    std::uint8_t header[28]{};
+    if (!input.read(reinterpret_cast<char*>(header), sizeof(header)))
+        return make_string(env, "файл короче заголовка Mach-O");
+    const auto u32 = [&](std::size_t offset) -> std::uint32_t {
+        return static_cast<std::uint32_t>(header[offset]) |
+            (static_cast<std::uint32_t>(header[offset + 1]) << 8u) |
+            (static_cast<std::uint32_t>(header[offset + 2]) << 16u) |
+            (static_cast<std::uint32_t>(header[offset + 3]) << 24u);
+    };
+    if (u32(0) != 0xfeedfaceu) return make_string(env, "не 32-битный little-endian Mach-O");
+    if (u32(4) != 12u) return make_string(env, "Mach-O не для ARM");
+    if (u32(12) != 6u) return make_string(env, "тип файла не MH_DYLIB");
+    const auto subtype = u32(8) & 0x00ffffffu;
+    const char* arch = subtype == 6u ? "ARMv6" : subtype == 9u ? "ARMv7" : "ARM (неизвестный subtype)";
+    return make_string(env, std::string("OK · MH_DYLIB · ") + arch);
+}
+
+extern "C" JNIEXPORT jstring JNICALL
 Java_sys_borissandro23_oldios_NativeRuntime_inspectExecutableNative(
     JNIEnv* env, jclass, jstring java_path) {
     if (java_path == nullptr) {
