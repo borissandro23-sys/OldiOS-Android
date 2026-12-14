@@ -45,3 +45,15 @@ Supported initial parsing:
 - `LC_SEGMENT`, `LC_LOAD_DYLIB`, and `LC_ENCRYPTION_INFO`
 
 The parser decodes file bytes explicitly rather than casting untrusted bytes to C++ structs.
+
+
+## Experimental ikernel-6 core
+
+The first native runtime component is an ARMv7 exception/trap ABI core:
+- Captures the guest ARM register context and CPSR flags.
+- Recognizes ARM and Thumb SVC instructions.
+- Identifies Darwin's SVC immediate `0x80`.
+- Extracts the syscall number from `r12` and arguments from `r0-r6`.
+- Applies the Darwin carry-flag error convention to a saved context.
+
+This is only the first ABI layer. It does **not** execute Mach-O binaries, emulate an iOS kernel, implement BSD/Mach syscalls, load dyld images, or provide UIKit/IOKit. Those components must be implemented and tested separately before an iOS process can run.
