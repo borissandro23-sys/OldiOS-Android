@@ -65,7 +65,9 @@ jobs:
             exit 1
           fi
           echo "Using $SDKMANAGER"
+          set +o pipefail
           yes | "$SDKMANAGER" --licenses
+          set -o pipefail
           "$SDKMANAGER" "ndk;27.2.12479018" "cmake;3.22.1"
 
       - name: Set up Gradle
