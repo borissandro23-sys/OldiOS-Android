@@ -7,15 +7,15 @@ import android.content.Intent;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
-import android.os.Environment;
 import android.os.StatFs;
+import android.view.Gravity;
 import android.view.View;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
+import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.TextView;
-import android.widget.Toast;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -36,362 +36,343 @@ import java.util.zip.ZipInputStream;
 
 public class MainActivity extends Activity {
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
+    private LinearLayout page;
     private TextView status;
+    private ProgressBar progress;
     private EditText deviceField;
     private JSONArray firmwares = new JSONArray();
     private int selectedFirmware = -1;
     private File downloadedIpsw;
-    private String currentScreen = "home";
+    private String screen = "home";
+
+    private final int BG = 0xFF10141D;
+    private final int CARD = 0xFF1C2431;
+    private final int WHITE = 0xFFF3F5F8;
+    private final int MUTED = 0xFFADB8C7;
+    private final int GREEN = 0xFF55C98A;
+    private final int AMBER = 0xFFFFC266;
+    private final int RED = 0xFFFF7777;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        getWindow().setStatusBarColor(BG);
+        getWindow().setNavigationBarColor(BG);
         showHome();
         checkForUpdates();
     }
 
-    private LinearLayout createPage(String title, String subtitle) {
+    private int dp(float v) {
+        return (int) (v * getResources().getDisplayMetrics().density + 0.5f);
+    }
+
+    private TextView text(String value, int size, int color, boolean bold) {
+        TextView t = new TextView(this);
+        t.setText(value);
+        t.setTextSize(size);
+        t.setTextColor(color);
+        if (bold) t.setTypeface(android.graphics.Typeface.DEFAULT, android.graphics.Typeface.BOLD);
+        t.setPadding(0, dp(3), 0, dp(3));
+        return t;
+    }
+
+    private void addText(LinearLayout parent, String value, int size, int color, boolean bold) {
+        parent.addView(text(value, size, color, bold));
+    }
+
+    private LinearLayout card(LinearLayout parent) {
+        LinearLayout c = new LinearLayout(this);
+        c.setOrientation(LinearLayout.VERTICAL);
+        c.setPadding(dp(16), dp(14), dp(16), dp(14));
+        c.setBackgroundColor(CARD);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.bottomMargin = dp(12);
+        parent.addView(c, lp);
+        return c;
+    }
+
+    private Button button(LinearLayout parent, String label, View.OnClickListener action) {
+        Button b = new Button(this);
+        b.setText(label);
+        b.setAllCaps(false);
+        b.setOnClickListener(action);
+        parent.addView(b, new LinearLayout.LayoutParams(-1, -2));
+        return b;
+    }
+
+    private void base(String title, String subtitle) {
         ScrollView scroll = new ScrollView(this);
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(24, 28, 24, 24);
-        scroll.addView(root);
+        scroll.setFillViewport(true);
+        page = new LinearLayout(this);
+        page.setOrientation(LinearLayout.VERTICAL);
+        page.setPadding(dp(20), dp(24), dp(20), dp(24));
+        page.setBackgroundColor(BG);
+        scroll.addView(page);
 
-        TextView heading = new TextView(this);
-        heading.setText(title);
-        heading.setTextSize(25);
-        root.addView(heading);
-
-        TextView description = new TextView(this);
-        description.setText(subtitle);
-        description.setTextSize(14);
-        root.addView(description);
-
+        addText(page, title, 27, WHITE, true);
+        addText(page, subtitle, 14, MUTED, false);
         Button back = new Button(this);
-        back.setText("← На главную");
+        back.setText("← Главная");
+        back.setAllCaps(false);
         back.setOnClickListener(v -> showHome());
-        root.addView(back);
-
+        LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(-2, -2);
+        bp.topMargin = dp(8);
+        bp.bottomMargin = dp(12);
+        page.addView(back, bp);
         setContentView(scroll);
-        return root;
-    }
-
-    private Button addButton(LinearLayout root, String label, View.OnClickListener action) {
-        Button button = new Button(this);
-        button.setText(label);
-        button.setOnClickListener(action);
-        root.addView(button);
-        return button;
-    }
-
-    private TextView addStatus(LinearLayout root, String initial) {
-        TextView view = new TextView(this);
-        view.setText(initial);
-        view.setTextIsSelectable(true);
-        view.setTextSize(14);
-        root.addView(view);
-        return view;
     }
 
     private void showHome() {
-        currentScreen = "home";
-        LinearLayout root = createPage("OldiOS-Android", "Экспериментальная среда для старых версий iOS");
+        screen = "home";
+        base("OldiOS-Android", "Мастер подготовки среды iOS 6.1.3");
+        LinearLayout hardware = card(page);
+        addText(hardware, "1. Проверка устройства", 19, WHITE, true);
+        addText(hardware, "Процессор, ABI, Linux-ядро, память, графика и свободное место.", 14, MUTED, false);
+        button(hardware, "Открыть проверку", v -> showHardware());
 
-        TextView section = new TextView(this);
-        section.setText("\nВыбери раздел");
-        section.setTextSize(19);
-        root.addView(section);
+        LinearLayout firmware = card(page);
+        addText(firmware, "2. Подготовка IPSW", 19, WHITE, true);
+        addText(firmware, "Найти iOS 6.1.3, скачать с Apple, проверить и распаковать архив.", 14, MUTED, false);
+        button(firmware, "Открыть прошивки", v -> showFirmware());
 
-        addButton(root, "1. Проверка железа", v -> showHardwareScreen());
-        addButton(root, "2. Установка и распаковка IPSW", v -> showFirmwareScreen());
-        addButton(root, "Проверить обновления приложения", v -> checkForUpdates());
-        status = addStatus(root, "\nГотово.");
+        LinearLayout updates = card(page);
+        addText(updates, "Обновления", 17, WHITE, true);
+        addText(updates, "Приложение проверяет GitHub Pre-releases при запуске.", 14, MUTED, false);
+        button(updates, "Проверить сейчас", v -> checkForUpdates());
+        status = text("Готово.", 13, MUTED, false);
+        page.addView(status);
     }
 
-    private void showHardwareScreen() {
-        currentScreen = "hardware";
-        LinearLayout root = createPage("Проверка железа", "Сведения об Android, Linux-ядре, процессоре и памяти");
-        TextView report = addStatus(root, "Собираю сведения…");
-        addButton(root, "Обновить проверку", v -> loadHardwareReport(report));
-        loadHardwareReport(report);
+    private void showHardware() {
+        screen = "hardware";
+        base("Проверка устройства", "Этап 1 из 2 · диагностика Android и Linux");
+        LinearLayout c = card(page);
+        addText(c, "Проверки совместимости", 18, WHITE, true);
+        status = text("Собираю данные устройства…", 14, MUTED, false);
+        c.addView(status);
+        button(page, "Повторить проверку", v -> runHardwareChecks());
+        runHardwareChecks();
     }
 
-    private void loadHardwareReport(TextView report) {
-        report.setText("Собираю сведения об устройстве…");
+    private void runHardwareChecks() {
+        if (status != null) status.setText("Собираю системные данные…");
         worker.execute(() -> {
-            StringBuilder out = new StringBuilder();
+            StringBuilder report = new StringBuilder();
             try {
                 android.system.StructUtsname uts = android.system.Os.uname();
-                out.append("СИСТЕМА\n")
-                    .append("Производитель: ").append(Build.MANUFACTURER).append("\n")
-                    .append("Модель: ").append(Build.MODEL).append("\n")
-                    .append("Устройство: ").append(Build.DEVICE).append("\n")
-                    .append("Android: ").append(Build.VERSION.RELEASE)
-                    .append(" (API ").append(Build.VERSION.SDK_INT).append(")\n")
-                    .append("Сборка: ").append(Build.DISPLAY).append("\n\n")
-                    .append("LINUX\n")
+                ActivityManager am = (ActivityManager) getSystemService(ACTIVITY_SERVICE);
+                ActivityManager.MemoryInfo mem = new ActivityManager.MemoryInfo();
+                am.getMemoryInfo(mem);
+                StatFs fs = new StatFs(getFilesDir().getAbsolutePath());
+                long free = fs.getAvailableBytes();
+                String[] abis = Build.SUPPORTED_ABIS == null ? new String[0] : Build.SUPPORTED_ABIS;
+                boolean arm64 = false;
+                for (String abi : abis) if ("arm64-v8a".equals(abi)) arm64 = true;
+                int ramGb = (int) Math.round(mem.totalMem / 1073741824.0);
+                int gl = am.getDeviceConfigurationInfo().reqGlEsVersion;
+                String cpu = readSmallFile("/proc/cpuinfo", 5000);
+
+                report.append("УСТРОЙСТВО\n")
+                    .append(Build.MANUFACTURER).append(" ").append(Build.MODEL).append("\n")
+                    .append("Android ").append(Build.VERSION.RELEASE).append(" · API ").append(Build.VERSION.SDK_INT).append("\n\n")
+                    .append("ПРОЦЕССОР И ABI\n")
+                    .append("Архитектура ядра: ").append(uts.machine).append("\n")
+                    .append("ABI: ").append(join(abis)).append("\n")
+                    .append("64-битный ARM ABI: ").append(arm64 ? "доступен" : "не обнаружен").append("\n");
+                if (!cpu.isEmpty()) report.append(cpu).append("\n");
+                report.append("\nLINUX\n")
                     .append("Ядро: ").append(uts.release).append("\n")
-                    .append("Версия ядра: ").append(uts.version).append("\n")
+                    .append("Сборка: ").append(uts.version).append("\n")
                     .append("Имя хоста: ").append(uts.nodename).append("\n")
-                    .append("Архитектура ядра: ").append(uts.machine).append("\n\n")
-                    .append("ПРОЦЕССОР\n")
-                    .append("ABI устройства: ").append(Build.CPU_ABI).append("\n")
-                    .append("Поддерживаемые ABI: ");
-                if (Build.SUPPORTED_ABIS != null) {
-                    for (int i = 0; i < Build.SUPPORTED_ABIS.length; i++) {
-                        if (i > 0) out.append(", ");
-                        out.append(Build.SUPPORTED_ABIS[i]);
-                    }
-                }
-                out.append("\n");
-                String cpuInfo = readSmallTextFile("/proc/cpuinfo", 12000);
-                if (!cpuInfo.isEmpty()) out.append("\nДанные /proc/cpuinfo:\n").append(cpuInfo).append("\n");
-
-                ActivityManager manager = (ActivityManager) getSystemService(ACTIVITY_SERVICE);
-                ActivityManager.MemoryInfo memory = new ActivityManager.MemoryInfo();
-                manager.getMemoryInfo(memory);
-                out.append("\nОПЕРАТИВНАЯ ПАМЯТЬ\n")
-                    .append("Всего доступно системе: ").append(formatBytes(memory.totalMem)).append("\n")
-                    .append("Свободно сейчас: ").append(formatBytes(memory.availMem)).append("\n")
-                    .append("Порог нехватки памяти: ").append(formatBytes(memory.threshold)).append("\n");
-
-                StatFs data = new StatFs(getFilesDir().getAbsolutePath());
-                out.append("\nХРАНИЛИЩЕ ПРИЛОЖЕНИЯ\n")
-                    .append("Свободно: ").append(formatBytes(data.getAvailableBytes())).append("\n")
-                    .append("Всего в разделе: ").append(formatBytes(data.getTotalBytes())).append("\n")
-                    .append("\nПроверка только читает системную информацию. Root и изменение ядра не требуются.");
+                    .append("\nПАМЯТЬ\n")
+                    .append("Физическая RAM по Android: ").append(formatBytes(mem.totalMem)).append("\n")
+                    .append("Свободно сейчас: ").append(formatBytes(mem.availMem)).append("\n")
+                    .append("\nГРАФИКА\n")
+                    .append(String.format(java.util.Locale.US, "OpenGL ES: %d.%d", (gl >> 16), (gl & 0xffff))).append("\n")
+                    .append("\nХРАНИЛИЩЕ\n")
+                    .append("Свободно в разделе приложения: ").append(formatBytes(free)).append("\n")
+                    .append("Всего: ").append(formatBytes(fs.getTotalBytes())).append("\n\n")
+                    .append("РЕЗУЛЬТАТ\n")
+                    .append(arm64 ? "✓ ARM64 ABI найден.\n" : "⚠ ARM64 ABI не найден.\n")
+                    .append(ramGb >= 8 ? "✓ Объём RAM соответствует рекомендуемым 8 ГБ и выше.\n" :
+                        ramGb >= 6 ? "⚠ RAM меньше рекомендуемых 8 ГБ.\n" : "⚠ RAM меньше 6 ГБ.\n")
+                    .append(free >= 2L * 1024 * 1024 * 1024 ? "✓ Есть не менее 2 ГБ свободного места.\n" :
+                        "⚠ Свободного места меньше 2 ГБ.\n")
+                    .append("\nВерсия ядра и ABI показаны для диагностики. Эта проверка пока не подтверждает запуск iOS: для этого нужен совместимый ARMv7/Darwin runtime.");
             } catch (Exception e) {
-                out.append("\nНе удалось получить часть сведений: ").append(e.getMessage());
+                report.append("Ошибка чтения системной информации: ").append(e.getMessage());
             }
-            final String result = out.toString();
-            runOnUiThread(() -> report.setText(result));
+            String result = report.toString();
+            runOnUiThread(() -> { if (status != null) status.setText(result); });
         });
     }
 
-    private String readSmallTextFile(String path, int maxChars) {
+    private String readSmallFile(String path, int limit) {
         try (InputStream in = new FileInputStream(path)) {
-            byte[] buffer = new byte[maxChars];
-            int n = in.read(buffer);
-            if (n <= 0) return "";
-            return new String(buffer, 0, n, java.nio.charset.StandardCharsets.UTF_8);
-        } catch (Exception ignored) {
-            return "Нет доступа к файлу.";
-        }
+            byte[] b = new byte[limit];
+            int n = in.read(b);
+            return n > 0 ? new String(b, 0, n, java.nio.charset.StandardCharsets.UTF_8) : "";
+        } catch (Exception e) { return ""; }
+    }
+
+    private String join(String[] values) {
+        StringBuilder b = new StringBuilder();
+        for (String s : values) { if (b.length() > 0) b.append(", "); b.append(s); }
+        return b.toString();
     }
 
     private String formatBytes(long bytes) {
         if (bytes < 1024) return bytes + " Б";
-        double value = bytes;
+        double v = bytes;
         String[] units = {"КБ", "МБ", "ГБ", "ТБ"};
-        int index = -1;
-        do {
-            value /= 1024.0;
-            index++;
-        } while (value >= 1024 && index < units.length - 1);
-        return String.format(java.util.Locale.US, "%.2f %s", value, units[index]);
+        int i = -1;
+        do { v /= 1024.0; i++; } while (v >= 1024 && i < units.length - 1);
+        return String.format(java.util.Locale.US, "%.2f %s", v, units[i]);
     }
 
-    private void showFirmwareScreen() {
-        currentScreen = "firmware";
-        LinearLayout root = createPage("Установка и распаковка IPSW",
-            "Загрузка и распаковка прошивки iOS 6.1.3 в хранилище приложения. Прошивка телефона не выполняется.");
-
-        TextView label = new TextView(this);
-        label.setText("\nИдентификатор устройства");
-        root.addView(label);
-
+    private void showFirmware() {
+        screen = "firmware";
+        base("Подготовка IPSW", "Этап 2 из 2 · загрузка и распаковка iOS 6.1.3");
+        LinearLayout choose = card(page);
+        addText(choose, "Модель устройства", 16, WHITE, true);
         deviceField = new EditText(this);
         deviceField.setSingleLine(true);
         deviceField.setText("iPhone4,1");
         deviceField.setHint("Например, iPhone4,1");
-        root.addView(deviceField);
+        choose.addView(deviceField);
+        button(choose, "Найти iOS 6.1.3", v -> findFirmwares());
 
-        addButton(root, "Найти iOS 6.1.3", v -> findFirmwares());
-        addButton(root, "Скачать выбранную IPSW", v -> downloadSelected());
-        addButton(root, "Распаковать IPSW", v -> extractIpsw());
-        status = addStatus(root, "\nСначала найди прошивку для устройства.");
+        LinearLayout actions = card(page);
+        addText(actions, "Загрузка и распаковка", 16, WHITE, true);
+        button(actions, "Скачать выбранную IPSW", v -> downloadSelected());
+        button(actions, "Распаковать IPSW", v -> extractIpsw());
+        progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        progress.setMax(1000);
+        actions.addView(progress, new LinearLayout.LayoutParams(-1, dp(8)));
+        status = text("Укажи идентификатор устройства и найди прошивку.", 14, MUTED, false);
+        actions.addView(status);
+        addText(page, "Файл сохраняется в приватное хранилище приложения. Прошивка физического телефона не выполняется.", 13, MUTED, false);
     }
 
-    private void setStatus(String text) {
-        runOnUiThread(() -> {
-            if (status != null) status.setText(text);
-        });
+    private void setStatus(String value) {
+        runOnUiThread(() -> { if (status != null) status.setText(value); });
     }
 
     private void findFirmwares() {
         String device = deviceField.getText().toString().trim();
-        if (!device.matches("[A-Za-z0-9,]+")) {
-            setStatus("Некорректный идентификатор устройства.");
-            return;
-        }
-        setStatus("Получаю список прошивок для " + device + "…");
+        if (!device.matches("[A-Za-z0-9,]+")) { setStatus("Некорректный идентификатор устройства."); return; }
+        setStatus("Проверяю каталог прошивок…");
         worker.execute(() -> {
             try {
-                URL url = new URL("https://api.ipsw.me/v4/device/" + device + "?type=ipsw");
-                HttpURLConnection c = (HttpURLConnection) url.openConnection();
-                c.setConnectTimeout(15000);
-                c.setReadTimeout(20000);
-                c.setRequestProperty("Accept", "application/json");
+                HttpURLConnection c = (HttpURLConnection) new URL("https://api.ipsw.me/v4/device/" + device + "?type=ipsw").openConnection();
+                c.setConnectTimeout(15000); c.setReadTimeout(20000);
                 try (InputStream in = c.getInputStream()) {
                     JSONObject response = new JSONObject(new String(readFully(in), java.nio.charset.StandardCharsets.UTF_8));
                     JSONArray all = response.optJSONArray("firmwares");
-                    if (all == null || all.length() == 0) throw new Exception("Список прошивок пуст.");
-
-                    JSONArray onlyIos613 = new JSONArray();
-                    for (int i = 0; i < all.length(); i++) {
-                        JSONObject firmware = all.getJSONObject(i);
-                        if ("6.1.3".equals(firmware.optString("version"))) onlyIos613.put(firmware);
+                    JSONArray matches = new JSONArray();
+                    if (all != null) for (int i = 0; i < all.length(); i++) {
+                        JSONObject fw = all.getJSONObject(i);
+                        if ("6.1.3".equals(fw.optString("version"))) matches.put(fw);
                     }
-                    if (onlyIos613.length() == 0) {
-                        throw new Exception("Для устройства " + device + " не найдена IPSW iOS 6.1.3.");
-                    }
-
-                    firmwares = onlyIos613;
+                    if (matches.length() == 0) throw new Exception("Для " + device + " iOS 6.1.3 в каталоге не найдена.");
+                    firmwares = matches;
                     selectedFirmware = -1;
-                    StringBuilder out = new StringBuilder("Найдены варианты iOS 6.1.3: ")
-                        .append(firmwares.length()).append("\n");
-                    for (int i = 0; i < firmwares.length(); i++) {
-                        JSONObject fw = firmwares.getJSONObject(i);
-                        out.append(i + 1).append(". iOS ").append(fw.optString("version"))
-                           .append(" (").append(fw.optString("buildid")).append(")")
-                           .append(fw.optBoolean("signed") ? " • подписана" : " • не подписана")
-                           .append("\n");
+                    String[] labels = new String[matches.length()];
+                    for (int i = 0; i < matches.length(); i++) {
+                        JSONObject fw = matches.getJSONObject(i);
+                        labels[i] = "iOS 6.1.3 · " + fw.optString("buildid") + " · " +
+                            (fw.optBoolean("signed") ? "подписана" : "не подписана");
                     }
-                    final int shown = firmwares.length();
-                    runOnUiThread(() -> {
-                        setStatus(out.toString());
-                        chooseFirmware(shown);
-                    });
-                } finally {
-                    c.disconnect();
-                }
-            } catch (Exception e) {
-                setStatus("Ошибка поиска: " + e.getMessage());
-            }
+                    runOnUiThread(() -> new AlertDialog.Builder(this).setTitle("Выбрать прошивку")
+                        .setItems(labels, (dialog, which) -> {
+                            selectedFirmware = which;
+                            try {
+                                JSONObject fw = firmwares.getJSONObject(which);
+                                setStatus("Выбрана iOS 6.1.3 (" + fw.optString("buildid") + ")\nРазмер: " +
+                                    formatBytes(fw.optLong("filesize")) + "\nSHA-1: " + fw.optString("sha1sum"));
+                            } catch (Exception e) { setStatus(e.getMessage()); }
+                        }).setNegativeButton("Отмена", null).show());
+                } finally { c.disconnect(); }
+            } catch (Exception e) { setStatus("Ошибка поиска: " + e.getMessage()); }
         });
     }
 
-    private void chooseFirmware(int shown) {
-        EditText number = new EditText(this);
-        number.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
-        number.setHint("Номер от 1 до " + shown);
-        new AlertDialog.Builder(this).setTitle("Выбрать IPSW").setView(number)
-            .setPositiveButton("Выбрать", (d, w) -> {
-                try {
-                    int n = Integer.parseInt(number.getText().toString()) - 1;
-                    if (n < 0 || n >= shown) throw new NumberFormatException();
-                    selectedFirmware = n;
-                    JSONObject fw = firmwares.getJSONObject(n);
-                    setStatus("Выбрано: iOS " + fw.optString("version") + " (" + fw.optString("buildid") + ")\n"
-                        + "Размер: " + formatBytes(fw.optLong("filesize")) + "\n"
-                        + "SHA-1: " + fw.optString("sha1sum") + "\nМожно скачивать.");
-                } catch (Exception e) {
-                    setStatus("Неверный номер версии.");
-                }
-            }).setNegativeButton("Отмена", null).show();
-    }
-
     private void downloadSelected() {
-        if (selectedFirmware < 0) {
-            setStatus("Сначала найди и выбери прошивку.");
-            return;
-        }
+        if (selectedFirmware < 0) { setStatus("Сначала найди и выбери прошивку."); return; }
         worker.execute(() -> {
+            File target = null;
             try {
                 JSONObject fw = firmwares.getJSONObject(selectedFirmware);
-                if (!"6.1.3".equals(fw.optString("version"))) throw new Exception("Разрешена загрузка только iOS 6.1.3.");
+                if (!"6.1.3".equals(fw.optString("version"))) throw new Exception("Разрешена только iOS 6.1.3.");
                 URL url = new URL(fw.getString("url"));
                 requireAppleHost(url.getHost());
                 File dir = new File(getFilesDir(), "firmware");
-                if (!dir.exists() && !dir.mkdirs()) throw new Exception("Не удалось создать папку прошивок.");
-                File target = new File(dir, "iOS-6.1.3-" + fw.optString("buildid", "unknown") + ".ipsw");
-                setStatus("Скачивание iOS 6.1.3…");
-                HttpURLConnection c = (HttpURLConnection) url.openConnection();
-                c.setConnectTimeout(20000);
-                c.setReadTimeout(60000);
-                c.setInstanceFollowRedirects(true);
+                if (!dir.exists() && !dir.mkdirs()) throw new Exception("Не удалось создать каталог firmware.");
+                target = new File(dir, "iOS-6.1.3-" + fw.optString("buildid", "unknown") + ".ipsw");
                 long expected = fw.optLong("filesize", -1);
+                setStatus("Подключаюсь к серверу Apple…");
+                HttpURLConnection c = (HttpURLConnection) url.openConnection();
+                c.setConnectTimeout(20000); c.setReadTimeout(60000); c.setInstanceFollowRedirects(true);
                 try (InputStream in = new BufferedInputStream(c.getInputStream());
                      FileOutputStream out = new FileOutputStream(target)) {
                     requireAppleHost(c.getURL().getHost());
                     byte[] buffer = new byte[1024 * 1024];
-                    long total = 0;
-                    int count;
-                    while ((count = in.read(buffer)) != -1) {
-                        out.write(buffer, 0, count);
-                        total += count;
-                        if (expected > 0) setStatus("Скачивание iOS 6.1.3: " + (total * 100 / expected) + "%");
+                    long total = 0; int n;
+                    while ((n = in.read(buffer)) != -1) {
+                        out.write(buffer, 0, n); total += n;
+                        if (expected > 0) {
+                            int pct = (int) Math.min(1000, total * 1000 / expected);
+                            runOnUiThread(() -> { if (progress != null) progress.setProgress(pct); });
+                            setStatus("Загрузка iOS 6.1.3: " + (pct / 10) + "% · " + formatBytes(total));
+                        }
                     }
-                } finally {
-                    c.disconnect();
-                }
-                if (expected > 0 && target.length() != expected) {
-                    target.delete();
-                    throw new Exception("Размер файла не совпал с каталогом IPSW.");
-                }
-                String expectedSha1 = fw.optString("sha1sum", "");
-                if (!expectedSha1.isEmpty() && !sha1(target).equalsIgnoreCase(expectedSha1)) {
-                    target.delete();
-                    throw new Exception("SHA-1 не совпал. Файл удалён.");
-                }
+                } finally { c.disconnect(); }
+                if (expected > 0 && target.length() != expected) throw new Exception("Размер файла не совпал с каталогом.");
+                String sha = fw.optString("sha1sum", "");
+                if (!sha.isEmpty() && !sha1(target).equalsIgnoreCase(sha)) throw new Exception("SHA-1 не совпал.");
                 downloadedIpsw = target;
-                setStatus("Загрузка завершена. Размер и SHA-1 проверены.\nФайл: " + target.getAbsolutePath()
-                    + "\nТеперь можно распаковать IPSW.");
+                setStatus("✓ IPSW скачана и проверена.\n" + target.getAbsolutePath() + "\nМожно распаковать архив.");
             } catch (Exception e) {
+                if (target != null && target.exists()) target.delete();
                 setStatus("Ошибка загрузки: " + e.getMessage());
             }
         });
     }
 
-    private void requireAppleHost(String hostValue) throws Exception {
-        String host = hostValue.toLowerCase(java.util.Locale.US);
-        if (!host.equals("apple.com") && !host.endsWith(".apple.com")) {
-            throw new Exception("Разрешены только серверы Apple. Получен домен: " + host);
-        }
-    }
-
-    private byte[] readFully(InputStream in) throws Exception {
-        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
-        byte[] buffer = new byte[8192];
-        int n;
-        while ((n = in.read(buffer)) != -1) out.write(buffer, 0, n);
-        return out.toByteArray();
+    private void requireAppleHost(String value) throws Exception {
+        String host = value.toLowerCase(java.util.Locale.US);
+        if (!host.equals("apple.com") && !host.endsWith(".apple.com"))
+            throw new Exception("Скачивание разрешено только с доменов Apple: " + host);
     }
 
     private String sha1(File file) throws Exception {
         MessageDigest digest = MessageDigest.getInstance("SHA-1");
         try (InputStream in = new BufferedInputStream(new FileInputStream(file))) {
-            byte[] buffer = new byte[1024 * 1024];
-            int n;
-            while ((n = in.read(buffer)) != -1) digest.update(buffer, 0, n);
+            byte[] b = new byte[1024 * 1024]; int n;
+            while ((n = in.read(b)) != -1) digest.update(b, 0, n);
         }
-        StringBuilder result = new StringBuilder();
-        for (byte b : digest.digest()) result.append(String.format("%02x", b & 0xff));
-        return result.toString();
+        StringBuilder out = new StringBuilder();
+        for (byte b : digest.digest()) out.append(String.format("%02x", b & 255));
+        return out.toString();
     }
 
     private void extractIpsw() {
         if (downloadedIpsw == null || !downloadedIpsw.isFile()) {
-            setStatus("Сначала скачай IPSW в приложении.");
-            return;
+            File dir = new File(getFilesDir(), "firmware");
+            File[] files = dir.listFiles((d, name) -> name.endsWith(".ipsw"));
+            if (files != null && files.length > 0) downloadedIpsw = files[0];
         }
+        if (downloadedIpsw == null || !downloadedIpsw.isFile()) { setStatus("Сначала скачай IPSW."); return; }
         worker.execute(() -> {
             File destination = new File(getFilesDir(), "firmware/extracted");
-            if (!destination.exists() && !destination.mkdirs()) {
-                setStatus("Не удалось создать папку распаковки.");
-                return;
-            }
-            setStatus("Распаковка IPSW…");
+            if (!destination.exists() && !destination.mkdirs()) { setStatus("Не удалось создать папку распаковки."); return; }
+            setStatus("Распаковка ZIP-содержимого IPSW…");
             try (ZipInputStream zip = new ZipInputStream(new BufferedInputStream(new FileInputStream(downloadedIpsw)))) {
-                byte[] buffer = new byte[256 * 1024];
-                long total = 0;
-                int entries = 0;
-                ZipEntry entry;
+                byte[] buffer = new byte[256 * 1024]; long total = 0; int entries = 0; ZipEntry entry;
                 while ((entry = zip.getNextEntry()) != null) {
                     if (++entries > 200000) throw new Exception("Слишком много элементов в архиве.");
                     File output = new File(destination, entry.getName());
                     String root = destination.getCanonicalPath() + File.separator;
-                    String canonical = output.getCanonicalPath();
-                    if (!canonical.startsWith(root)) throw new Exception("Обнаружен небезопасный путь в архиве.");
+                    if (!output.getCanonicalPath().startsWith(root)) throw new Exception("Небезопасный путь в архиве.");
                     if (entry.isDirectory()) {
                         if (!output.exists() && !output.mkdirs()) throw new Exception("Не удалось создать каталог.");
                     } else {
@@ -407,60 +388,70 @@ public class MainActivity extends Activity {
                         }
                     }
                     zip.closeEntry();
-                    if (entries % 100 == 0) setStatus("Распаковка IPSW… элементов: " + entries);
+                    if (entries % 100 == 0) setStatus("Распаковка: " + entries + " элементов · " + formatBytes(total));
                 }
-                setStatus("Распаковка ZIP завершена.\nЭлементов: " + entries
-                    + "\nРаспаковано: " + formatBytes(total) + "\nПапка: " + destination.getAbsolutePath()
-                    + "\nВнутренние DMG/AEA/APFS пока не распаковываются.");
-            } catch (Exception e) {
-                setStatus("Ошибка распаковки: " + e.getMessage());
-            }
+                setStatus("✓ ZIP-часть IPSW распакована.\nЭлементов: " + entries + "\nРазмер: " + formatBytes(total) +
+                    "\nПапка: " + destination.getAbsolutePath() +
+                    "\nВнутренние DMG/AEA/APFS и подготовка системного rootfs пока не реализованы.");
+            } catch (Exception e) { setStatus("Ошибка распаковки: " + e.getMessage()); }
         });
+    }
+
+    private byte[] readFully(InputStream in) throws Exception {
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+        byte[] b = new byte[8192]; int n;
+        while ((n = in.read(b)) != -1) out.write(b, 0, n);
+        return out.toByteArray();
     }
 
     private void checkForUpdates() {
+        setStatusIfHome("Проверяю GitHub Pre-releases…");
         worker.execute(() -> {
             try {
-                URL url = new URL("https://api.github.com/repos/borissandro23-sys/OldiOS-Android/releases/latest");
-                HttpURLConnection c = (HttpURLConnection) url.openConnection();
-                c.setConnectTimeout(12000);
-                c.setReadTimeout(15000);
+                HttpURLConnection c = (HttpURLConnection) new URL("https://api.github.com/repos/borissandro23-sys/OldiOS-Android/releases?per_page=20").openConnection();
+                c.setConnectTimeout(12000); c.setReadTimeout(15000);
                 c.setRequestProperty("Accept", "application/vnd.github+json");
                 try (InputStream in = c.getInputStream()) {
-                    JSONObject release = new JSONObject(new String(readFully(in), java.nio.charset.StandardCharsets.UTF_8));
-                    String latest = release.optString("tag_name", "");
+                    JSONArray releases = new JSONArray(new String(readFully(in), java.nio.charset.StandardCharsets.UTF_8));
+                    JSONObject release = null;
+                    for (int i = 0; i < releases.length(); i++) {
+                        JSONObject candidate = releases.getJSONObject(i);
+                        if (candidate.optBoolean("prerelease")) { release = candidate; break; }
+                    }
+                    if (release == null) { setStatusIfHome("Пока нет опубликованных Pre-releases."); return; }
+                    String tag = release.optString("tag_name", "");
+                    String version = tag.startsWith("v") || tag.startsWith("V") ? tag.substring(1) : tag;
+                    if (version.equals(BuildConfig.VERSION_NAME)) {
+                        setStatusIfHome("Установлена последняя тестовая версия " + tag + ".");
+                        return;
+                    }
+                    String apk = null;
                     JSONArray assets = release.optJSONArray("assets");
-                    String apkUrl = null;
                     if (assets != null) for (int i = 0; i < assets.length(); i++) {
                         JSONObject asset = assets.getJSONObject(i);
-                        if (asset.optString("name").endsWith(".apk")) {
-                            apkUrl = asset.optString("browser_download_url");
-                            break;
-                        }
+                        if (asset.optString("name").endsWith(".apk")) { apk = asset.optString("browser_download_url"); break; }
                     }
-                    String latestVersion = latest.startsWith("v") || latest.startsWith("V") ? latest.substring(1) : latest;
-                    if (!latestVersion.isEmpty() && !latestVersion.equals(BuildConfig.VERSION_NAME)) {
-                        final String link = apkUrl;
-                        runOnUiThread(() -> new AlertDialog.Builder(this)
-                            .setTitle("Доступна версия " + latest)
-                            .setMessage(release.optString("body", "Есть новое обновление.") +
-                                (link == null ? "\nAPK пока не прикреплён к релизу." : "\nОткрой ссылку для загрузки APK."))
-                            .setPositiveButton(link == null ? "Открыть релиз" : "Скачать APK", (d, w) -> {
-                                String target = link == null ? release.optString("html_url") : link;
-                                if (!target.isEmpty()) startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(target)));
-                            }).setNegativeButton("Позже", null).show());
-                    }
-                } finally {
-                    c.disconnect();
-                }
-            } catch (Exception ignored) {
-                // App remains usable if update service is offline.
-            }
+                    JSONObject found = release;
+                    String link = apk;
+                    runOnUiThread(() -> new AlertDialog.Builder(this)
+                        .setTitle("Доступен Pre-release " + tag)
+                        .setMessage(found.optString("body", "Доступна тестовая сборка.") +
+                            (link == null ? "\nAPK ещё не прикреплён." : "\nМожно открыть APK для загрузки."))
+                        .setPositiveButton(link == null ? "Открыть релиз" : "Скачать APK", (d, w) -> {
+                            String target = link == null ? found.optString("html_url") : link;
+                            if (!target.isEmpty()) startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(target)));
+                        }).setNegativeButton("Позже", null).show());
+                } finally { c.disconnect(); }
+            } catch (Exception e) { setStatusIfHome("Не удалось проверить обновления: " + e.getMessage()); }
         });
     }
 
+    private void setStatusIfHome(String value) {
+        runOnUiThread(() -> { if ("home".equals(screen) && status != null) status.setText(value); });
+    }
+
     @Override public void onBackPressed() {
-        if (!"home".equals(currentScreen)) showHome();
+        if (!"home".equals(screen)) showHome();
         else super.onBackPressed();
     }
 
