@@ -36,3 +36,25 @@ add_executable(ikernel6-image-test src/ikernel6/image_test.cpp)
 target_link_libraries(ikernel6-image-test PRIVATE ikernel6_core)
 target_compile_options(ikernel6-image-test PRIVATE -Wall -Wextra -Wpedantic -UNDEBUG)
 add_test(NAME ikernel6-image-test COMMAND ikernel6-image-test)
+
+# Optional desktop CPU execution layer. CI remains buildable without Unicorn.
+# UNICORN_ROOT should contain include/unicorn/unicorn.h and lib/libunicorn.
+find_path(UNICORN_INCLUDE_DIR unicorn/unicorn.h
+    HINTS ${UNICORN_ROOT}/include)
+find_library(UNICORN_LIBRARY NAMES unicorn libunicorn
+    HINTS ${UNICORN_ROOT}/lib)
+
+if(UNICORN_INCLUDE_DIR AND UNICORN_LIBRARY)
+    add_library(ikernel6_runner STATIC src/ikernel6/runner.cpp)
+    target_include_directories(ikernel6_runner PUBLIC include ${UNICORN_INCLUDE_DIR})
+    target_link_libraries(ikernel6_runner PUBLIC ikernel6_core ${UNICORN_LIBRARY})
+    target_compile_options(ikernel6_runner PRIVATE -Wall -Wextra -Wpedantic)
+    set_target_properties(ikernel6_runner PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
+    add_executable(ikernel6-runner-test src/ikernel6/runner_test.cpp)
+    target_link_libraries(ikernel6-runner-test PRIVATE ikernel6_runner)
+    target_compile_options(ikernel6-runner-test PRIVATE -Wall -Wextra -Wpedantic -UNDEBUG)
+    add_test(NAME ikernel6-runner-test COMMAND ikernel6-runner-test)
+else()
+    message(STATUS "Unicorn not found: ARM execution layer (ikernel6_runner) is disabled")
+endif()
