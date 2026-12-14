@@ -15,7 +15,7 @@ import javax.crypto.spec.SecretKeySpec;
  */
 public final class DmgDecryptor {
     private static final int CHUNK_SIZE = 4096;
-    private static final int V1_FOOTER_SIZE = 0x500;
+    private static final int V1_FOOTER_SIZE = 0x4FC;
     private static final byte[] FOOTER_MAGIC = new byte[] {
         'c','d','s','a','e','n','c','r'
     };
