@@ -12,13 +12,13 @@ int main() {
     }
 
     // ARM-state SVC #0x80.
-    auto frame = ikernel6::decode_svc(context, 0xef000080u);
-    assert(frame.kind == ikernel6::TrapKind::darwin_syscall);
-    assert(frame.immediate == 0x80);
-    assert(frame.syscall_number == 5);
-    assert(frame.arguments[0] == 10);
-    assert(frame.arguments[6] == 16);
-    assert(frame.instruction_pc == 0x1004);
+    auto arm = ikernel6::decode_svc(context, 0xef000080u);
+    assert(arm.kind == ikernel6::TrapKind::darwin_syscall);
+    assert(arm.immediate == 0x80);
+    assert(arm.syscall_number == 5);
+    assert(arm.arguments[0] == 10);
+    assert(arm.arguments[6] == 16);
+    assert(arm.instruction_pc == 0x1004);
 
     ikernel6::set_syscall_result(context, 0, false);
     assert(context.reg(0) == 0);
@@ -28,12 +28,12 @@ int main() {
     assert(context.reg(0) == 2);
     assert(context.carry_flag());
 
-    // Thumb-state SVC #0x80 is not encodable in Thumb's imm8 field,
-    // so use #0x80 only in ARM state; this checks a generic Thumb SVC.
+    // Thumb SVC has an 8-bit immediate, so #0x80 is valid here too.
     context.cpsr |= (1u << 5);
-    auto thumb = ikernel6::decode_svc(context, 0xdf42u);
-    assert(thumb.kind == ikernel6::TrapKind::other_svc);
-    assert(thumb.immediate == 0x42);
+    auto thumb = ikernel6::decode_svc(context, 0xdf80u);
+    assert(thumb.kind == ikernel6::TrapKind::darwin_syscall);
+    assert(thumb.immediate == 0x80);
+    assert(thumb.syscall_number == 5);
 
     auto invalid = ikernel6::decode_svc(context, 0x1234u);
     assert(invalid.kind == ikernel6::TrapKind::invalid_instruction);
