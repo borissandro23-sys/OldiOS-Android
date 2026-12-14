@@ -305,7 +305,7 @@ public class MainActivity extends Activity {
                             break;
                         }
                     }
-                    if (!latest.isEmpty() && !latest.equals("v" + BuildConfig.VERSION_NAME)) {
+                    if (!latest.isEmpty() && !latest.equals(BuildConfig.VERSION_NAME)) {
                         final String link = apkUrl;
                         runOnUiThread(() -> new AlertDialog.Builder(this)
                             .setTitle("Доступна версия " + latest)
