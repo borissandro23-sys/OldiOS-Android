@@ -11,3 +11,15 @@ add_executable(macho-inspect
 )
 target_include_directories(macho-inspect PRIVATE include)
 target_compile_options(macho-inspect PRIVATE -Wall -Wextra -Wpedantic)
+
+add_library(ikernel6_core STATIC
+    src/ikernel6/trap.cpp
+)
+target_include_directories(ikernel6_core PUBLIC include)
+target_compile_options(ikernel6_core PRIVATE -Wall -Wextra -Wpedantic)
+
+enable_testing()
+add_executable(ikernel6-trap-test src/ikernel6/trap_test.cpp)
+target_link_libraries(ikernel6-trap-test PRIVATE ikernel6_core)
+target_compile_options(ikernel6-trap-test PRIVATE -Wall -Wextra -Wpedantic)
+add_test(NAME ikernel6-trap-test COMMAND ikernel6-trap-test)
