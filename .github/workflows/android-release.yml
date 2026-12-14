@@ -36,7 +36,7 @@ jobs:
           gradle-version: '8.9'
 
       - name: Build release APK
-        run: gradle --no-daemon assembleDebug
+        run: gradle --no-daemon -PappVersionCode=${{ github.run_number }} -PappVersionName=${{ inputs.tag }} assembleDebug
 
       - name: Publish APK as GitHub Release
         uses: softprops/action-gh-release@v2
