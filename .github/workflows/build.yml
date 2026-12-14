@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -53,12 +53,30 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: Build Android debug APK
-        run: gradle --no-daemon assembleDebug
+      - name: Build Android APK
+        run: gradle --no-daemon assembleDebug -PappVersionCode=${{ github.run_number }} -PappVersionName=0.1.${{ github.run_number }}
 
-      - name: Upload Android APK
+      - name: Upload Android APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: oldios-android-debug-apk
+          name: oldios-android-apk
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+
+      - name: Prepare release APK
+        if: github.event_name != 'pull_request'
+        run: cp app/build/outputs/apk/debug/app-debug.apk "OldiOS-Android-v0.1.${{ github.run_number }}.apk"
+
+      - name: Publish GitHub Release
+        if: github.event_name != 'pull_request'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v0.1.${{ github.run_number }}
+          name: OldiOS-Android v0.1.${{ github.run_number }}
+          body: |
+            Автоматическая сборка OldiOS-Android из commit ${{ github.sha }}.
+
+            APK подписан тестовым debug-ключом Android и предназначен для установки и проверки.
+          files: OldiOS-Android-v0.1.${{ github.run_number }}.apk
+          make_latest: true
+          generate_release_notes: true
