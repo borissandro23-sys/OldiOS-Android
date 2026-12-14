@@ -17,23 +17,48 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Install build tools
+      - name: Install native build tools
         run: |
           sudo apt-get update
           sudo apt-get install -y cmake g++
 
-      - name: Configure
+      - name: Configure native inspector
         run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 
-      - name: Build
+      - name: Build native inspector
         run: cmake --build build --parallel
 
-      - name: Verify executable
-        run: ./build/macho-inspect
+      - name: Verify expected CLI usage exit code
+        run: |
+          set +e
+          ./build/macho-inspect
+          code=$?
+          test "$code" -eq 2
 
-      - name: Upload executable
+      - name: Upload native inspector
         uses: actions/upload-artifact@v4
         with:
           name: macho-inspect-linux-x86_64
           path: build/macho-inspect
+          if-no-files-found: error
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Build Android debug APK
+        run: gradle --no-daemon assembleDebug
+
+      - name: Upload Android APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: oldios-android-debug-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
