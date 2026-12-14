@@ -5,7 +5,7 @@ plugins {
 android {
     namespace = "sys.borissandro23.oldios"
     compileSdk = 35
-
+    buildFeatures {\n        buildConfig = true\n    }\n
     defaultConfig {
         applicationId = "sys.borissandro23.oldios"
         minSdk = 26
