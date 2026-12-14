@@ -1,0 +1,39 @@
+name: Build OldiOS-Android
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake g++
+
+      - name: Configure
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build
+        run: cmake --build build --parallel
+
+      - name: Verify executable
+        run: ./build/macho-inspect
+
+      - name: Upload executable
+        uses: actions/upload-artifact@v4
+        with:
+          name: macho-inspect-linux-x86_64
+          path: build/macho-inspect
+          if-no-files-found: error
