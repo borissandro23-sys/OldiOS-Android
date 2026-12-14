@@ -304,6 +304,7 @@ public class MainActivity extends Activity {
         addText(actions, "Загрузка и распаковка", 16, WHITE, true);
         button(actions, "Скачать выбранную IPSW", v -> downloadSelected());
         button(actions, "Распаковать IPSW", v -> extractIpsw());
+        button(actions, "Расшифровать rootfs DMG", v -> decryptRootDmg());
         progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         progress.setMax(1000);
         actions.addView(progress, new LinearLayout.LayoutParams(-1, dp(8)));
@@ -453,6 +454,49 @@ public class MainActivity extends Activity {
                     "\nПапка: " + destination.getAbsolutePath() +
                     "\nВнутренние DMG/AEA/APFS и подготовка системного rootfs пока не реализованы.");
             } catch (Exception e) { setStatus("Ошибка распаковки: " + e.getMessage()); }
+        });
+    }
+
+
+    private void decryptRootDmg() {
+        String device = deviceField == null ? "" : deviceField.getText().toString().trim();
+        if (!"iPhone4,1".equals(device)) {
+            setStatus("Встроенный ключ сейчас настроен только для iPhone4,1 · iOS 6.1.3 · build 10B329.");
+            return;
+        }
+        File extracted = new File(getFilesDir(), "firmware/extracted/048-2613-005.dmg");
+        if (!extracted.isFile()) {
+            setStatus("Сначала распакуй IPSW. Нужен файл 048-2613-005.dmg.");
+            return;
+        }
+        worker.execute(() -> {
+            File output = new File(extracted.getParentFile(), "048-2613-005.decrypted.dmg");
+            try {
+                long required = Math.max(0, extracted.length() - 0x500) + 64L * 1024 * 1024;
+                StatFs fs = new StatFs(getFilesDir().getAbsolutePath());
+                if (fs.getAvailableBytes() < required) {
+                    throw new Exception("Недостаточно свободного места для расшифрованного DMG. Нужно примерно " +
+                        formatBytes(required) + ".");
+                }
+                setStatus("Расшифровываю rootfs DMG · VFDecrypt AES-128-CBC…");
+                // The key is listed for iPhone4,1 / iOS 6.1.3 / build 10B329
+                // on The Apple Wiki. It is kept in-app for this exact firmware only.
+                final String key = "d4685a3c01a0b6f762350191d98b8964d4c7af349aa84bacef828be9683514ccf44a8426";
+                DmgDecryptor.decryptV1(extracted, output, key, (done, total) -> {
+                    int pct = (int) Math.min(1000, done * 1000 / total);
+                    runOnUiThread(() -> {
+                        if (progress != null) progress.setProgress(pct);
+                        if (status != null) status.setText("Расшифровка rootfs DMG: " + (pct / 10) +
+                            "% · " + formatBytes(done) + " / " + formatBytes(total));
+                    });
+                });
+                setStatus("✓ Rootfs DMG расшифрован.\nФайл: " + output.getAbsolutePath() +
+                    "\nРазмер: " + formatBytes(output.length()) +
+                    "\nСледующий этап: чтение HFS+ тома и извлечение /Applications и системных библиотек.");
+            } catch (Exception e) {
+                if (output.exists()) output.delete();
+                setStatus("Ошибка расшифровки DMG: " + e.getMessage());
+            }
         });
     }
 
