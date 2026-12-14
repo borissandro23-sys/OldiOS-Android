@@ -121,9 +121,23 @@ public class MainActivity extends Activity {
                     JSONObject response = new JSONObject(new String(data, java.nio.charset.StandardCharsets.UTF_8));
                     JSONArray all = response.optJSONArray("firmwares");
                     if (all == null || all.length() == 0) throw new Exception("Список прошивок пуст.");
-                    firmwares = all;
-                    StringBuilder out = new StringBuilder("Найдено прошивок: ").append(all.length()).append("\n");
-                    int shown = Math.min(20, all.length());
+
+                    // This build intentionally supports downloading iOS 6.1.3 only.
+                    JSONArray onlyIos613 = new JSONArray();
+                    for (int i = 0; i < all.length(); i++) {
+                        JSONObject firmware = all.getJSONObject(i);
+                        if ("6.1.3".equals(firmware.optString("version"))) {
+                            onlyIos613.put(firmware);
+                        }
+                    }
+                    if (onlyIos613.length() == 0) {
+                        throw new Exception("Для устройства " + device + " в каталоге не найдена IPSW iOS 6.1.3.");
+                    }
+
+                    firmwares = onlyIos613;
+                    StringBuilder out = new StringBuilder("Доступна только iOS 6.1.3. Найдено вариантов: ")
+                        .append(firmwares.length()).append("\n");
+                    int shown = firmwares.length();
                     for (int i = 0; i < shown; i++) {
                         JSONObject fw = all.getJSONObject(i);
                         out.append(i + 1).append(". iOS ").append(fw.optString("version"))
@@ -171,6 +185,9 @@ public class MainActivity extends Activity {
         worker.execute(() -> {
             try {
                 JSONObject fw = firmwares.getJSONObject(selectedFirmware);
+                if (!"6.1.3".equals(fw.optString("version"))) {
+                    throw new Exception("Разрешена загрузка только iOS 6.1.3.");
+                }
                 URL url = new URL(fw.getString("url"));
                 String host = url.getHost().toLowerCase();
                 if (!host.equals("apple.com") && !host.endsWith(".apple.com")) {
@@ -294,6 +311,7 @@ public class MainActivity extends Activity {
     }
 
     private void checkForUpdates() {
+        setStatus("Автоматически проверяю обновления приложения…");
         worker.execute(() -> {
             try {
                 URL url = new URL("https://api.github.com/repos/borissandro23-sys/OldiOS-Android/releases/latest");
@@ -313,7 +331,10 @@ public class MainActivity extends Activity {
                             break;
                         }
                     }
-                    if (!latest.isEmpty() && !latest.equals(BuildConfig.VERSION_NAME)) {
+                    String latestVersion = latest.startsWith("v") || latest.startsWith("V")
+                        ? latest.substring(1) : latest;
+                    String installedVersion = BuildConfig.VERSION_NAME;
+                    if (!latestVersion.isEmpty() && !latestVersion.equals(installedVersion)) {
                         final String link = apkUrl;
                         runOnUiThread(() -> new AlertDialog.Builder(this)
                             .setTitle("Доступна версия " + latest)
@@ -323,6 +344,8 @@ public class MainActivity extends Activity {
                                 String target = link == null ? release.optString("html_url") : link;
                                 if (!target.isEmpty()) startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(target)));
                             }).setNegativeButton("Позже", null).show());
+                    } else {
+                        setStatus("Приложение актуально. Автоматическая проверка обновлений выполнена.");
                     }
                 } finally {
                     c.disconnect();
