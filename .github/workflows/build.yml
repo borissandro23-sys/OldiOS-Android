@@ -28,6 +28,9 @@ jobs:
       - name: Build native inspector
         run: cmake --build build --parallel
 
+      - name: Run native tests
+        run: ctest --test-dir build --output-on-failure
+
       - name: Verify expected CLI usage exit code
         run: |
           set +e
@@ -74,7 +77,9 @@ jobs:
           tag_name: v0.1.${{ github.run_number }}
           name: OldiOS-Android v0.1.${{ github.run_number }} (Pre-release)
           body: |
-            Тестовая предварительная сборка OldiOS-Android из commit ${{ github.sha }}.\n\nЭто Pre-release: возможны ошибки и неполная функциональность.
+            Тестовая предварительная сборка OldiOS-Android из commit ${{ github.sha }}.
+
+            Это Pre-release: возможны ошибки и неполная функциональность.
 
             APK подписан тестовым debug-ключом Android и предназначен для установки и проверки.
           files: OldiOS-Android-v0.1.${{ github.run_number }}.apk

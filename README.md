@@ -15,13 +15,7 @@ The app does not flash a physical device. IPSW ZIP extraction does not yet unpac
 
 ## Build the Android APK
 
-GitHub Actions builds a debug APK on pushes and pull requests. Open the repository's Actions tab and download the `oldios-android-debug-apk` artifact.
-
-To publish an APK from a specific branch, tag, or commit:
-1. Open Actions.
-2. Select **Android release APK**.
-3. Choose **Run workflow**.
-4. Enter the Git ref or commit SHA and a new release tag such as `v0.1.0`.
+GitHub Actions builds a debug APK on pushes and pull requests. Open the repository's Actions tab and download the build artifact.
 
 The workflow currently publishes a debug-signed APK for testing. A production release should use a separately managed signing key.
 
@@ -35,6 +29,7 @@ The C++ component is a read-only 32-bit Mach-O inspector. It parses metadata and
 pkg install clang cmake
 cmake -S . -B build
 cmake --build build
+ctest --test-dir build --output-on-failure
 ./build/macho-inspect path/to/binary
 ```
 
@@ -46,14 +41,29 @@ Supported initial parsing:
 
 The parser decodes file bytes explicitly rather than casting untrusted bytes to C++ structs.
 
-
 ## Experimental ikernel-6 core
 
-The first native runtime component is an ARMv7 exception/trap ABI core:
-- Captures the guest ARM register context and CPSR flags.
+The target is the 32-bit Darwin user-space ABI used by iOS 6.1.3 on ARMv7 devices. The core is being built as separate, testable layers.
+
+### Implemented
+
+**ARM/Thumb trap decoding**
+- Stores all 16 ARM general-purpose registers and CPSR.
 - Recognizes ARM and Thumb SVC instructions.
 - Identifies Darwin's SVC immediate `0x80`.
 - Extracts the syscall number from `r12` and arguments from `r0-r6`.
 - Applies the Darwin carry-flag error convention to a saved context.
 
-This is only the first ABI layer. It does **not** execute Mach-O binaries, emulate an iOS kernel, implement BSD/Mach syscalls, load dyld images, or provide UIKit/IOKit. Those components must be implemented and tested separately before an iOS process can run.
+**ARM Mach-O image mapping stage**
+- Accepts little-endian 32-bit ARM `MH_EXECUTE` images, including ARMv6 app binaries that can run on ARMv7 hardware.
+- Validates load-command sizes, segment file ranges, virtual-address overflow, segment protections, and overlapping mappings.
+- Creates a bounded in-memory image for each mapped segment and zero-fills the part beyond the file-backed bytes.
+- Reads the initial ARM register state from `LC_UNIXTHREAD` / `LC_THREAD`.
+- Records loaded dylib names and validates `LC_DYLD_INFO` metadata ranges.
+- Enforces a default 256 MiB mapped-image limit.
+
+### Not implemented yet
+
+This loader stage creates a validated virtual image for tests. It does not execute the ARM instructions. It also does not apply dyld rebases or binds, load dynamic libraries or the dyld shared cache, create guest threads/stacks, implement BSD or Mach system calls, or provide Objective-C, Foundation, UIKit, or IOKit.
+
+The next runtime stages are dyld relocation and dependency loading, a guest address-space/thread layer, and the Darwin syscall/Mach trap implementations. Full iOS boot is not available yet.

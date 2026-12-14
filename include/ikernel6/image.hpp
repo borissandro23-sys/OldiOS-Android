@@ -1,0 +1,94 @@
+#pragma once
+
+#include "ikernel6/armv7_context.hpp"
+
+#include <cstddef>
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace ikernel6 {
+
+// Mach VM protection bits used by 32-bit Darwin images.
+constexpr std::uint32_t kVmProtRead = 0x1;
+constexpr std::uint32_t kVmProtWrite = 0x2;
+constexpr std::uint32_t kVmProtExecute = 0x4;
+
+struct ImageLoadOptions {
+    // Refuse an image whose mapped segments would allocate more than this amount.
+    std::size_t max_mapped_bytes{256u * 1024u * 1024u};
+    // ARMv6 apps can run on ARMv7 hardware, but their instruction set needs
+    // separate runtime checks. Keep this explicit instead of silently accepting it.
+    bool allow_armv6{true};
+};
+
+enum class ImageErrorCode {
+    none,
+    truncated_file,
+    unsupported_magic,
+    unsupported_architecture,
+    unsupported_file_type,
+    invalid_header,
+    invalid_load_command,
+    invalid_segment,
+    overlapping_segments,
+    memory_limit_exceeded,
+    missing_thread_state,
+    invalid_entry_point
+};
+
+struct ImageLoadError {
+    ImageErrorCode code{ImageErrorCode::none};
+    std::string message;
+};
+
+struct LoadedSegment {
+    std::string name;
+    std::uint32_t vm_address{};
+    std::uint32_t vm_size{};
+    std::uint32_t file_offset{};
+    std::uint32_t file_size{};
+    std::uint32_t max_protection{};
+    std::uint32_t initial_protection{};
+    // Memory image of this segment. Bytes beyond file_size are zero-filled.
+    // A segment with no initial protection and no file data is left unmapped.
+    std::vector<std::uint8_t> bytes;
+    bool mapped{};
+};
+
+struct LoadedImage {
+    std::uint32_t cpu_type{};
+    std::uint32_t cpu_subtype{};
+    std::uint32_t file_type{};
+    std::uint32_t flags{};
+    std::vector<LoadedSegment> segments;
+    std::vector<std::string> dependencies;
+    Armv7Context initial_context{};
+    std::uint32_t entry_address{};
+    bool has_initial_context{};
+    bool has_dyld_info{};
+    bool requires_dyld{};
+};
+
+// Parses a 32-bit little-endian ARM Mach-O MH_EXECUTE image and builds a
+// validated segment map. This does not apply dyld rebases/binds and does not
+// execute guest instructions.
+bool load_armv7_executable(const std::vector<std::uint8_t>& file,
+                           LoadedImage& output,
+                           ImageLoadError& error,
+                           const ImageLoadOptions& options = {});
+
+// Access guest bytes only through segment bounds and Mach VM protections.
+bool read_memory(const LoadedImage& image,
+                 std::uint32_t address,
+                 void* destination,
+                 std::size_t size) noexcept;
+
+bool write_memory(LoadedImage& image,
+                  std::uint32_t address,
+                  const void* source,
+                  std::size_t size) noexcept;
+
+bool is_executable(const LoadedImage& image, std::uint32_t address) noexcept;
+
+} // namespace ikernel6
