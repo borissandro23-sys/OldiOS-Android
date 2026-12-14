@@ -18,6 +18,13 @@ add_library(ikernel6_core STATIC
 )
 target_include_directories(ikernel6_core PUBLIC include)
 target_compile_options(ikernel6_core PRIVATE -Wall -Wextra -Wpedantic)
+set_target_properties(ikernel6_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
+if(ANDROID)
+    add_library(ikernel6_jni SHARED src/ikernel6/jni_bridge.cpp)
+    target_link_libraries(ikernel6_jni PRIVATE ikernel6_core)
+    target_compile_options(ikernel6_jni PRIVATE -Wall -Wextra -Wpedantic)
+endif()
 
 enable_testing()
 add_executable(ikernel6-trap-test src/ikernel6/trap_test.cpp)

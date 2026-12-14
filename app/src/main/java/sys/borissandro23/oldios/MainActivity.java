@@ -35,6 +35,7 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
 public class MainActivity extends Activity {
+    private static final int PICK_MACHO_REQUEST = 6201;
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private LinearLayout page;
     private TextView status;
@@ -134,6 +135,11 @@ public class MainActivity extends Activity {
         addText(firmware, "Найти iOS 6.1.3, скачать с Apple, проверить и распаковать архив.", 14, MUTED, false);
         button(firmware, "Открыть прошивки", v -> showFirmware());
 
+        LinearLayout kernel = card(page);
+        addText(kernel, "3. iKernel-6 · ARM Mach-O", 19, WHITE, true);
+        addText(kernel, "Нативный загрузчик проверяет исполняемый файл iOS и строит карту сегментов.", 14, MUTED, false);
+        button(kernel, "Открыть iKernel-6", v -> showKernel6());
+
         LinearLayout updates = card(page);
         addText(updates, "Обновления", 17, WHITE, true);
         addText(updates, "Приложение проверяет GitHub Pre-releases при запуске.", 14, MUTED, false);
@@ -227,6 +233,34 @@ public class MainActivity extends Activity {
         int i = -1;
         do { v /= 1024.0; i++; } while (v >= 1024 && i < units.length - 1);
         return String.format(java.util.Locale.US, "%.2f %s", v, units[i]);
+    }
+
+    private void showKernel6() {
+        screen = "kernel";
+        base("iKernel-6", "Этап 3 · загрузчик ARM Mach-O");
+        LinearLayout c = card(page);
+        addText(c, "Проверка исполняемого файла", 17, WHITE, true);
+        addText(c, "Выбери бинарный файл из папки .app. Загрузчик проверит архитектуру, сегменты, права памяти и начальные ARM-регистры.", 14, MUTED, false);
+        button(c, "Выбрать Mach-O файл", v -> chooseMachO());
+        status = text("Код приложения iOS на этом этапе не запускается.", 14, MUTED, false);
+        c.addView(status);
+
+        LinearLayout note = card(page);
+        addText(note, "Текущий этап", 16, WHITE, true);
+        addText(note, "Загрузка виртуального образа и разбор LC_UNIXTHREAD. dyld, системные вызовы BSD/Mach и запуск ARM-инструкций ещё разрабатываются.", 13, MUTED, false);
+    }
+
+    private void chooseMachO() {
+        Intent picker = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        picker.addCategory(Intent.CATEGORY_OPENABLE);
+        picker.setType("*/*");
+        startActivityForResult(picker, PICK_MACHO_REQUEST);
+    }
+
+    private void setKernelStatus(String value) {
+        runOnUiThread(() -> {
+            if ("kernel".equals(screen) && status != null) status.setText(value);
+        });
     }
 
     private void showFirmware() {
@@ -448,6 +482,38 @@ public class MainActivity extends Activity {
 
     private void setStatusIfHome(String value) {
         runOnUiThread(() -> { if ("home".equals(screen) && status != null) status.setText(value); });
+    }
+
+    @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != PICK_MACHO_REQUEST || resultCode != RESULT_OK ||
+                data == null || data.getData() == null) return;
+
+        Uri selected = data.getData();
+        setKernelStatus("Копирую выбранный файл в кеш приложения…");
+        worker.execute(() -> {
+            File temp = new File(getCacheDir(), "ikernel6-selected.macho");
+            try (InputStream in = getContentResolver().openInputStream(selected)) {
+                if (in == null) throw new Exception("Не удалось открыть выбранный файл.");
+                try (FileOutputStream out = new FileOutputStream(temp)) {
+                    byte[] buffer = new byte[64 * 1024];
+                    long total = 0;
+                    int count;
+                    while ((count = in.read(buffer)) != -1) {
+                        total += count;
+                        if (total > 128L * 1024 * 1024)
+                            throw new Exception("Размер Mach-O превышает лимит 128 МБ.");
+                        out.write(buffer, 0, count);
+                    }
+                }
+                setKernelStatus("Проверяю заголовок, сегменты и ARM-контекст…");
+                String report = NativeRuntime.inspectExecutable(temp.getAbsolutePath());
+                setKernelStatus(report);
+            } catch (Exception e) {
+                temp.delete();
+                setKernelStatus("Ошибка загрузки Mach-O: " + e.getMessage());
+            }
+        });
     }
 
     @Override public void onBackPressed() {

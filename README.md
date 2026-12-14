@@ -66,4 +66,6 @@ The target is the 32-bit Darwin user-space ABI used by iOS 6.1.3 on ARMv7 device
 
 This loader stage creates a validated virtual image for tests. It does not execute the ARM instructions. It also does not apply dyld rebases or binds, load dynamic libraries or the dyld shared cache, create guest threads/stacks, implement BSD or Mach system calls, or provide Objective-C, Foundation, UIKit, or IOKit.
 
+The native loader is now included in the Android APK through JNI. The **iKernel-6** screen lets you choose a Mach-O executable and run the validation/mapping stage on-device. The selected file is copied into the app cache and is not executed.
+
 The next runtime stages are dyld relocation and dependency loading, a guest address-space/thread layer, and the Darwin syscall/Mach trap implementations. Full iOS boot is not available yet.
