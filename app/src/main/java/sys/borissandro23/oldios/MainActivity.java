@@ -224,7 +224,15 @@ public class MainActivity extends Activity {
         });
     }
 
-    private byte[] readFully(InputStream in) throws Exception {\n        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();\n        byte[] buffer = new byte[8192];\n        int n;\n        while ((n = in.read(buffer)) != -1) out.write(buffer, 0, n);\n        return out.toByteArray();\n    }\n\n    private String sha1(File file) throws Exception {
+    private byte[] readFully(InputStream in) throws Exception {
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+        byte[] buffer = new byte[8192];
+        int n;
+        while ((n = in.read(buffer)) != -1) out.write(buffer, 0, n);
+        return out.toByteArray();
+    }
+
+    private String sha1(File file) throws Exception {
         MessageDigest digest = MessageDigest.getInstance("SHA-1");
         try (InputStream in = new BufferedInputStream(new java.io.FileInputStream(file))) {
             byte[] buffer = new byte[1024 * 1024];
