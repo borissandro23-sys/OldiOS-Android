@@ -38,8 +38,30 @@ public final class DmgDecryptor {
         System.arraycopy(material, 16, hmacKey, 0, hmacKey.length);
 
         long inputLength = input.length();
-        if (inputLength <= V1_FOOTER_SIZE) {
-            throw new GeneralSecurityException("DMG is too small to contain a v1 encrypted image.");
+        if (!input.isFile() || inputLength <= V1_FOOTER_SIZE) {
+            throw new GeneralSecurityException("DMG is missing or too small to contain a v1 encrypted image.");
+        }
+        // Identify the encrypted-DMG generation before attempting the v1 footer parser.
+        // V1 stores "cdsaencr" at EOF; V2 starts with "encrcdsa".
+        try (RandomAccessFile probe = new RandomAccessFile(input, "r")) {
+            byte[] first = new byte[8];
+            byte[] last = new byte[8];
+            probe.seek(0);
+            probe.readFully(first);
+            probe.seek(inputLength - last.length);
+            probe.readFully(last);
+            if (matches(first, new byte[] {'e','n','c','r','c','d','s','a'})) {
+                throw new GeneralSecurityException(
+                    "Обнаружен DMG формата VFDecrypt v2 (encrcdsa в начале файла). " +
+                    "Текущий декодер поддерживает только v1; для этого файла нужна реализация v2.");
+            }
+            if (!matches(last, FOOTER_MAGIC)) {
+                throw new GeneralSecurityException(
+                    "Файл не похож на зашифрованный DMG v1. Размер: " + inputLength +
+                    " байт; первые 8 байт: " + toHex(first) +
+                    "; последние 8 байт: " + toHex(last) +
+                    ". Проверь, что из IPSW извлечён именно 048-2613-005.dmg.");
+            }
         }
         long payloadLength = inputLength - V1_FOOTER_SIZE;
         // The reference vfdecrypt implementation reads only complete 4096-byte
@@ -97,6 +119,18 @@ public final class DmgDecryptor {
             if (output.exists()) output.delete();
             throw e;
         }
+    }
+
+    private static boolean matches(byte[] actual, byte[] expected) {
+        if (actual.length != expected.length) return false;
+        for (int i = 0; i < actual.length; i++) if (actual[i] != expected[i]) return false;
+        return true;
+    }
+
+    private static String toHex(byte[] bytes) {
+        StringBuilder out = new StringBuilder(bytes.length * 2);
+        for (byte value : bytes) out.append(String.format(java.util.Locale.US, "%02x", value & 0xff));
+        return out.toString();
     }
 
     private static byte[] decodeHex(String value) {
