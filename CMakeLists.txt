@@ -27,6 +27,11 @@ target_link_libraries(hfsplus-volume-test PRIVATE hfsplus_reader)
 target_compile_options(hfsplus-volume-test PRIVATE -Wall -Wextra -Wpedantic -UNDEBUG)
 add_test(NAME hfsplus-volume-test COMMAND hfsplus-volume-test)
 
+add_executable(hfsplus-rootfs-test src/hfsplus/rootfs_test.cpp)
+target_link_libraries(hfsplus-rootfs-test PRIVATE hfsplus_reader)
+target_compile_options(hfsplus-rootfs-test PRIVATE -Wall -Wextra -Wpedantic -UNDEBUG)
+add_test(NAME hfsplus-rootfs-test COMMAND hfsplus-rootfs-test)
+
 add_executable(hfsplus-catalog-test src/hfsplus/catalog_test.cpp)
 target_link_libraries(hfsplus-catalog-test PRIVATE hfsplus_reader)
 target_compile_options(hfsplus-catalog-test PRIVATE -Wall -Wextra -Wpedantic -UNDEBUG)
