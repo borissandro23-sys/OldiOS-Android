@@ -26,6 +26,11 @@ target_link_libraries(hfsplus-volume-test PRIVATE hfsplus_reader)
 target_compile_options(hfsplus-volume-test PRIVATE -Wall -Wextra -Wpedantic -UNDEBUG)
 add_test(NAME hfsplus-volume-test COMMAND hfsplus-volume-test)
 
+add_executable(hfsplus-catalog-test src/hfsplus/catalog_test.cpp)
+target_link_libraries(hfsplus-catalog-test PRIVATE hfsplus_reader)
+target_compile_options(hfsplus-catalog-test PRIVATE -Wall -Wextra -Wpedantic -UNDEBUG)
+add_test(NAME hfsplus-catalog-test COMMAND hfsplus-catalog-test)
+
 add_library(ikernel6_core STATIC
     src/ikernel6/trap.cpp
     src/ikernel6/image.cpp
