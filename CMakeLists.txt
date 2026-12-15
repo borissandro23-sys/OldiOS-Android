@@ -17,6 +17,7 @@ target_compile_options(macho-inspect PRIVATE -Wall -Wextra -Wpedantic)
 add_library(hfsplus_reader STATIC
     src/hfsplus/volume.cpp
     src/hfsplus/catalog.cpp
+    src/hfsplus/rootfs.cpp
 )
 target_include_directories(hfsplus_reader PUBLIC include)
 target_compile_options(hfsplus_reader PRIVATE -Wall -Wextra -Wpedantic)
