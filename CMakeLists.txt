@@ -12,7 +12,7 @@ add_executable(macho-inspect
 target_include_directories(macho-inspect PRIVATE include)
 target_compile_options(macho-inspect PRIVATE -Wall -Wextra -Wpedantic)
 
-add_library(hfsplus_reader STATIC\n    src/hfsplus/volume.cpp\n)\ntarget_include_directories(hfsplus_reader PUBLIC include)\ntarget_compile_options(hfsplus_reader PRIVATE -Wall -Wextra -Wpedantic)\n\nadd_executable(hfsplus-volume-test src/hfsplus/volume_test.cpp)\ntarget_link_libraries(hfsplus-volume-test PRIVATE hfsplus_reader)\ntarget_compile_options(hfsplus-volume-test PRIVATE -Wall -Wextra -Wpedantic -UNDEBUG)\nadd_test(NAME hfsplus-volume-test COMMAND hfsplus-volume-test)\n\nadd_library(ikernel6_core STATIC
+enable_testing()\n\nadd_library(hfsplus_reader STATIC\n    src/hfsplus/volume.cpp\n)\ntarget_include_directories(hfsplus_reader PUBLIC include)\ntarget_compile_options(hfsplus_reader PRIVATE -Wall -Wextra -Wpedantic)\n\nadd_executable(hfsplus-volume-test src/hfsplus/volume_test.cpp)\ntarget_link_libraries(hfsplus-volume-test PRIVATE hfsplus_reader)\ntarget_compile_options(hfsplus-volume-test PRIVATE -Wall -Wextra -Wpedantic -UNDEBUG)\nadd_test(NAME hfsplus-volume-test COMMAND hfsplus-volume-test)\n\nadd_library(ikernel6_core STATIC
     src/ikernel6/trap.cpp
     src/ikernel6/image.cpp
 )
