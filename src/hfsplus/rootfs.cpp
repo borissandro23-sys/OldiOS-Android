@@ -25,7 +25,8 @@ bool valid_component(const std::string& part) {
     return !part.empty() && part != "." && part != ".." &&
            part.find('/') == std::string::npos;
 }
-bool parse_data_fork(const std::vector<std::uint8_t>& record, ForkData& fork) {
+bool parse_data_fork(const std::vector<std::uint8_t>& record, std::uint32_t block_size,
+                     ForkData& fork) {
     // HFSPlusCatalogFile.dataFork starts at byte 88 in the catalog record.
     constexpr std::size_t offset = 88;
     if (record.size() < offset + 80) return false;
@@ -44,7 +45,7 @@ bool parse_data_fork(const std::vector<std::uint8_t>& record, ForkData& fork) {
     }
     return blocks <= fork.total_blocks &&
            fork.logical_size <= static_cast<std::uint64_t>(fork.total_blocks) *
-                                    std::numeric_limits<std::uint32_t>::max();
+                                    block_size;
 }
 
 } // namespace
@@ -108,7 +109,7 @@ std::unique_ptr<HfsPlusRootFS> HfsPlusRootFS::open(
             node.entry.gid = be32(record.data.data() + 36);
             node.entry.mode = be16(record.data.data() + 42);
             node.entry.mtime = be32(record.data.data() + 16);
-            if (!parse_data_fork(record.data, node.data_fork))
+            if (!parse_data_fork(record.data, volume.block_size, node.data_fork))
                 return fail("invalid HFS+ data fork in catalog file record");
             node.entry.size = node.data_fork.logical_size;
             const auto kind = node.entry.mode & 0170000;
@@ -211,6 +212,13 @@ bool HfsPlusRootFS::read_fork(const ForkData& fork, std::uint64_t offset,
     std::uint64_t remaining_offset = offset;
     std::size_t remaining = wanted;
     for (const auto& extent : fork.extents) {
+        if (extent.start_block == 0 || extent.block_count == 0 ||
+            static_cast<std::uint64_t>(extent.start_block) + extent.block_count >
+                volume_.total_blocks) {
+            error = "HFS+ file extent exceeds the volume bounds";
+            out.clear();
+            return false;
+        }
         const std::uint64_t extent_bytes =
             static_cast<std::uint64_t>(extent.block_count) * block_size;
         if (remaining_offset >= extent_bytes) {
