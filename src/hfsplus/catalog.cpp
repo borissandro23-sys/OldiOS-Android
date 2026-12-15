@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <limits>
+#include <map>
 
 namespace hfsplus {
 namespace {
@@ -49,6 +50,132 @@ bool read_fork(const std::vector<std::uint8_t>& image, std::uint64_t volume_star
     return true;
 }
 
+bool read_catalog_fork(const std::vector<std::uint8_t>& image,
+                       std::uint64_t volume_start, const VolumeInfo& volume,
+                       std::vector<std::uint8_t>& out, std::string& error) {
+    ForkData expanded = volume.catalog_file;
+    auto covered_blocks = [&]() -> std::uint64_t {
+        std::uint64_t count = 0;
+        for (const auto& e : expanded.extents) count += e.block_count;
+        return count;
+    };
+    const std::uint64_t required_blocks =
+        (expanded.logical_size + volume.block_size - 1) / volume.block_size;
+    if (covered_blocks() < required_blocks) {
+        std::vector<std::uint8_t> extents_tree;
+        if (!read_fork(image, volume_start, volume, volume.extents_file,
+                       extents_tree, error)) {
+            error = "cannot read extents overflow B-tree: " + error;
+            return false;
+        }
+        if (extents_tree.size() < 512 || extents_tree[8] != 1) {
+            error = "extents overflow B-tree header node is invalid";
+            return false;
+        }
+        const auto node_size = be16(extents_tree.data() + 14 + 18);
+        const auto first_leaf = be32(extents_tree.data() + 14 + 10);
+        const auto total_nodes = be32(extents_tree.data() + 14 + 22);
+        if (node_size < 512 || (node_size & 1) || total_nodes == 0 ||
+            first_leaf >= total_nodes ||
+            static_cast<std::uint64_t>(total_nodes) * node_size > extents_tree.size()) {
+            error = "extents overflow B-tree geometry is invalid";
+            return false;
+        }
+
+        std::map<std::uint32_t, std::vector<Extent>> overflow;
+        std::uint32_t node_number = first_leaf;
+        std::uint32_t visited = 0;
+        while (node_number != 0) {
+            if (++visited > total_nodes) {
+                error = "extents overflow leaf chain contains a cycle";
+                return false;
+            }
+            const auto node_off = static_cast<std::uint64_t>(node_number) * node_size;
+            if (!range_ok(extents_tree.size(), node_off, node_size)) {
+                error = "extents overflow leaf lies outside its fork";
+                return false;
+            }
+            const auto* node = extents_tree.data() + static_cast<std::size_t>(node_off);
+            if (node[8] != 0xFF) {
+                error = "extents overflow leaf chain points to a non-leaf node";
+                return false;
+            }
+            const auto count = be16(node + 10);
+            const auto table_bytes = (static_cast<std::uint64_t>(count) + 1) * 2;
+            if (table_bytes + 14 > node_size) {
+                error = "extents overflow offset table is invalid";
+                return false;
+            }
+            const auto table_start = node_size - static_cast<std::size_t>(table_bytes);
+            auto offset_at = [&](std::uint16_t i) {
+                return be16(node + node_size - 2 * (static_cast<std::size_t>(i) + 1));
+            };
+            for (std::uint16_t i = 0; i < count; ++i) {
+                const auto begin = offset_at(i);
+                const auto end = offset_at(static_cast<std::uint16_t>(i + 1));
+                if (begin < 14 || begin >= end || end > table_start) {
+                    error = "extents overflow record offsets are invalid";
+                    return false;
+                }
+                const auto* rec = node + begin;
+                const auto length = static_cast<std::size_t>(end - begin);
+                if (length < 12) {
+                    error = "extents overflow key is truncated";
+                    return false;
+                }
+                const auto key_length = be16(rec);
+                if (key_length < 10 || 2 + key_length > length) {
+                    error = "extents overflow key length is invalid";
+                    return false;
+                }
+                const auto fork_type = rec[2];
+                const auto file_id = be32(rec + 4);
+                const auto start_block = be32(rec + 8);
+                if (fork_type != 0 || file_id != 4) continue; // data fork, catalog file
+                const auto data_off = (2 + static_cast<std::size_t>(key_length) + 1) &
+                                      ~std::size_t(1);
+                if (data_off + 64 > length) {
+                    error = "catalog overflow extent record is truncated";
+                    return false;
+                }
+                std::vector<Extent> entries;
+                for (unsigned n = 0; n < 8; ++n) {
+                    const auto start = be32(rec + data_off + n * 8);
+                    const auto blocks = be32(rec + data_off + n * 8 + 4);
+                    if (start == 0 && blocks == 0) continue;
+                    if (start == 0 || blocks == 0 ||
+                        static_cast<std::uint64_t>(start) + blocks > volume.total_blocks) {
+                        error = "catalog overflow record contains an invalid extent";
+                        return false;
+                    }
+                    entries.push_back({start, blocks});
+                }
+                overflow[start_block] = std::move(entries);
+            }
+            node_number = be32(node);
+        }
+
+        while (covered_blocks() < required_blocks) {
+            const auto next = covered_blocks();
+            if (next > std::numeric_limits<std::uint32_t>::max()) {
+                error = "catalog extent logical block index overflows";
+                return false;
+            }
+            const auto found = overflow.find(static_cast<std::uint32_t>(next));
+            if (found == overflow.end() || found->second.empty()) {
+                error = "catalog fork is missing an extents overflow record";
+                return false;
+            }
+            for (const auto& extent : found->second) expanded.extents.push_back(extent);
+            if (covered_blocks() > expanded.total_blocks) {
+                error = "catalog overflow extents exceed the fork block count";
+                return false;
+            }
+        }
+    }
+    return read_fork(image, volume_start, volume, expanded, out, error);
+}
+
 bool append_utf8(std::string& out, std::uint32_t cp) {
     if (cp >= 0xD800 && cp <= 0xDBFF) return false;
     if (cp >= 0xDC00 && cp <= 0xDFFF) return false;
@@ -93,7 +220,7 @@ CatalogParseResult parse_catalog(const std::vector<std::uint8_t>& image,
                                  const VolumeInfo& volume) {
     CatalogParseResult result;
     std::vector<std::uint8_t> fork;
-    if (!read_fork(image, volume_start, volume, volume.catalog_file, fork, result.error))
+    if (!read_catalog_fork(image, volume_start, volume, fork, result.error))
         return result;
     if (fork.size() < 512) {
         result.error = "catalog fork is too small for a B-tree header node";
