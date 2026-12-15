@@ -5,6 +5,8 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
+enable_testing()
+
 add_executable(macho-inspect
     src/main.cpp
     src/macho/parser.cpp
@@ -12,9 +14,21 @@ add_executable(macho-inspect
 target_include_directories(macho-inspect PRIVATE include)
 target_compile_options(macho-inspect PRIVATE -Wall -Wextra -Wpedantic)
 
-enable_testing()\n\nadd_library(hfsplus_reader STATIC\n    src/hfsplus/volume.cpp\n)\ntarget_include_directories(hfsplus_reader PUBLIC include)\ntarget_compile_options(hfsplus_reader PRIVATE -Wall -Wextra -Wpedantic)\n\nadd_executable(hfsplus-volume-test src/hfsplus/volume_test.cpp)\ntarget_link_libraries(hfsplus-volume-test PRIVATE hfsplus_reader)\ntarget_compile_options(hfsplus-volume-test PRIVATE -Wall -Wextra -Wpedantic -UNDEBUG)\nadd_test(NAME hfsplus-volume-test COMMAND hfsplus-volume-test)\n\nadd_library(ikernel6_core STATIC
+add_library(hfsplus_reader STATIC
+    src/hfsplus/volume.cpp
+)
+target_include_directories(hfsplus_reader PUBLIC include)
+target_compile_options(hfsplus_reader PRIVATE -Wall -Wextra -Wpedantic)
+
+add_executable(hfsplus-volume-test src/hfsplus/volume_test.cpp)
+target_link_libraries(hfsplus-volume-test PRIVATE hfsplus_reader)
+target_compile_options(hfsplus-volume-test PRIVATE -Wall -Wextra -Wpedantic -UNDEBUG)
+add_test(NAME hfsplus-volume-test COMMAND hfsplus-volume-test)
+
+add_library(ikernel6_core STATIC
     src/ikernel6/trap.cpp
     src/ikernel6/image.cpp
+    src/ikernel6/vfs.cpp
 )
 target_include_directories(ikernel6_core PUBLIC include)
 target_compile_options(ikernel6_core PRIVATE -Wall -Wextra -Wpedantic)
@@ -26,7 +40,6 @@ if(ANDROID)
     target_compile_options(ikernel6_jni PRIVATE -Wall -Wextra -Wpedantic)
 endif()
 
-enable_testing()
 add_executable(ikernel6-trap-test src/ikernel6/trap_test.cpp)
 target_link_libraries(ikernel6-trap-test PRIVATE ikernel6_core)
 target_compile_options(ikernel6-trap-test PRIVATE -Wall -Wextra -Wpedantic -UNDEBUG)
@@ -36,6 +49,11 @@ add_executable(ikernel6-image-test src/ikernel6/image_test.cpp)
 target_link_libraries(ikernel6-image-test PRIVATE ikernel6_core)
 target_compile_options(ikernel6-image-test PRIVATE -Wall -Wextra -Wpedantic -UNDEBUG)
 add_test(NAME ikernel6-image-test COMMAND ikernel6-image-test)
+
+add_executable(ikernel6-vfs-test src/ikernel6/vfs_test.cpp)
+target_link_libraries(ikernel6-vfs-test PRIVATE ikernel6_core)
+target_compile_options(ikernel6-vfs-test PRIVATE -Wall -Wextra -Wpedantic -UNDEBUG)
+add_test(NAME ikernel6-vfs-test COMMAND ikernel6-vfs-test)
 
 # Optional desktop CPU execution layer. CI remains buildable without Unicorn.
 # UNICORN_ROOT should contain include/unicorn/unicorn.h and lib/libunicorn.
