@@ -14,7 +14,7 @@ int main() {
 
     assert(vfs.add_symlink("/System/Library/Logs", "../../var/log"));
     assert(vfs.resolve("/System/Library/Logs/install.log").path ==
-           "/var/log/install.log");
+           "/private/var/log/install.log");
 
     std::string error;
     assert(!vfs.add_symlink("relative/link", "/target", &error));
