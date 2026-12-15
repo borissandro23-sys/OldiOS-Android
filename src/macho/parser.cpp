@@ -160,8 +160,18 @@ bool inspect_file(const std::string& path, std::ostream& out, std::ostream& err)
                 err << "\nerror: LC_ENCRYPTION_INFO is shorter than 20 bytes\n";
                 return false;
             }
+            const auto cryptoff = read32(data, pos + 8, big_endian);
+            const auto cryptsize = read32(data, pos + 12, big_endian);
             const auto cryptid = read32(data, pos + 16, big_endian);
-            out << " LC_ENCRYPTION_INFO cryptid=" << cryptid;
+            if (cryptid != 0 &&
+                static_cast<std::uint64_t>(cryptoff) + cryptsize > data.size()) {
+                err << "\nerror: encrypted range extends beyond end of file\n";
+                return false;
+            }
+            out << " LC_ENCRYPTION_INFO cryptoff=" << cryptoff
+                << " cryptsize=" << cryptsize
+                << " cryptid=" << cryptid
+                << (cryptid == 0 ? " (not marked encrypted)" : " (encrypted range declared)");
         }
 
         out << '\n';
