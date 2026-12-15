@@ -35,6 +35,24 @@ bool split_absolute(const std::string& path, std::vector<std::string>& parts,
     return true;
 }
 
+bool split_raw_absolute(const std::string& path, std::vector<std::string>& parts,
+                        std::string& error) {
+    if (path.empty() || path.front() != '/') {
+        error = "guest path must be absolute";
+        return false;
+    }
+    std::size_t pos = 1;
+    while (pos <= path.size()) {
+        const std::size_t end = path.find('/', pos);
+        const std::string part = path.substr(
+            pos, end == std::string::npos ? std::string::npos : end - pos);
+        if (!part.empty()) parts.push_back(part);
+        if (end == std::string::npos) break;
+        pos = end + 1;
+    }
+    return true;
+}
+
 std::string join(const std::vector<std::string>& parts) {
     std::string result;
     for (const auto& part : parts) {
@@ -75,7 +93,7 @@ bool VfsPathResolver::add_symlink(const std::string& link_path,
 VfsResolveResult VfsPathResolver::resolve(const std::string& path) const {
     VfsResolveResult result;
     std::vector<std::string> initial;
-    if (!split_absolute(path, initial, result.error)) return result;
+    if (!split_raw_absolute(path, initial, result.error)) return result;
 
     // Re-process components in order so links in parent directories are followed too.
     std::deque<std::string> pending(initial.begin(), initial.end());
