@@ -208,7 +208,6 @@ bool HfsPlusRootFS::read_fork(const ForkData& fork, std::uint64_t offset,
         std::min<std::uint64_t>(size, fork.logical_size - offset));
     out.reserve(wanted);
     const std::uint64_t block_size = volume_.block_size;
-    std::uint64_t logical_base = 0;
     std::uint64_t remaining_offset = offset;
     std::size_t remaining = wanted;
     for (const auto& extent : fork.extents) {
@@ -223,7 +222,6 @@ bool HfsPlusRootFS::read_fork(const ForkData& fork, std::uint64_t offset,
             static_cast<std::uint64_t>(extent.block_count) * block_size;
         if (remaining_offset >= extent_bytes) {
             remaining_offset -= extent_bytes;
-            logical_base += extent_bytes;
             continue;
         }
         const auto within = remaining_offset;
@@ -240,7 +238,6 @@ bool HfsPlusRootFS::read_fork(const ForkData& fork, std::uint64_t offset,
                    image_.begin() + static_cast<std::size_t>(physical + count));
         remaining -= count;
         remaining_offset = 0;
-        logical_base += extent_bytes;
         if (remaining == 0) break;
     }
     if (remaining != 0) {
