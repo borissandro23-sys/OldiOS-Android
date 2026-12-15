@@ -425,6 +425,13 @@ public class MainActivity extends Activity {
         worker.execute(() -> {
             File destination = new File(getFilesDir(), "firmware/extracted");
             if (!destination.exists() && !destination.mkdirs()) { setStatus("Не удалось создать папку распаковки."); return; }
+            setStatus("Очищаю предыдущую распаковку…");
+            try {
+                clearExtractedDirectory(destination);
+            } catch (Exception cleanupError) {
+                setStatus("Не удалось очистить старую распаковку: " + cleanupError.getMessage());
+                return;
+            }
             setStatus("Распаковка ZIP-содержимого IPSW…");
             try (ZipInputStream zip = new ZipInputStream(new BufferedInputStream(new FileInputStream(downloadedIpsw)))) {
                 byte[] buffer = new byte[256 * 1024]; long total = 0; int entries = 0; ZipEntry entry;
@@ -457,6 +464,21 @@ public class MainActivity extends Activity {
         });
     }
 
+
+    private void clearExtractedDirectory(File directory) throws Exception {
+        File[] children = directory.listFiles();
+        if (children == null) throw new Exception("Не удалось прочитать содержимое каталога.");
+        for (File child : children) deleteExtractedEntry(child);
+    }
+
+    private void deleteExtractedEntry(File entry) throws Exception {
+        if (entry.isDirectory()) {
+            File[] children = entry.listFiles();
+            if (children == null) throw new Exception("Не удалось прочитать каталог: " + entry.getName());
+            for (File child : children) deleteExtractedEntry(child);
+        }
+        if (!entry.delete()) throw new Exception("Не удалось удалить старый файл: " + entry.getName());
+    }
 
     private void decryptRootDmg() {
         String device = deviceField == null ? "" : deviceField.getText().toString().trim();
