@@ -17,6 +17,7 @@ target_compile_options(macho-inspect PRIVATE -Wall -Wextra -Wpedantic)
 add_library(hfsplus_reader STATIC
     src/hfsplus/volume.cpp
     src/hfsplus/catalog.cpp
+    src/hfsplus/rootfs.cpp
 )
 target_include_directories(hfsplus_reader PUBLIC include)
 target_compile_options(hfsplus_reader PRIVATE -Wall -Wextra -Wpedantic)
@@ -25,6 +26,11 @@ add_executable(hfsplus-volume-test src/hfsplus/volume_test.cpp)
 target_link_libraries(hfsplus-volume-test PRIVATE hfsplus_reader)
 target_compile_options(hfsplus-volume-test PRIVATE -Wall -Wextra -Wpedantic -UNDEBUG)
 add_test(NAME hfsplus-volume-test COMMAND hfsplus-volume-test)
+
+add_executable(hfsplus-rootfs-test src/hfsplus/rootfs_test.cpp)
+target_link_libraries(hfsplus-rootfs-test PRIVATE hfsplus_reader)
+target_compile_options(hfsplus-rootfs-test PRIVATE -Wall -Wextra -Wpedantic -UNDEBUG)
+add_test(NAME hfsplus-rootfs-test COMMAND hfsplus-rootfs-test)
 
 add_executable(hfsplus-catalog-test src/hfsplus/catalog_test.cpp)
 target_link_libraries(hfsplus-catalog-test PRIVATE hfsplus_reader)
