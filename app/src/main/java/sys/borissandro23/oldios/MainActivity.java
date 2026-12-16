@@ -38,6 +38,7 @@ import java.util.zip.ZipInputStream;
 public class MainActivity extends Activity {
     private static final int PICK_MACHO_REQUEST = 6201;
     private static final int PICK_DYLIB_REQUEST = 6202;
+    private static final int PICK_IPSW_REQUEST = 6203;
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private LinearLayout page;
     private TextView status;
@@ -206,6 +207,7 @@ public class MainActivity extends Activity {
             LinearLayout actions = card(page);
             addText(actions, "Подготовка системы", 16, WHITE, true);
             button(actions, "Скачать выбранную IPSW", v -> downloadSelected());
+            button(actions, "Импортировать IPSW с устройства", v -> confirmImportIpsw());
             button(actions, "Распаковать IPSW", v -> extractIpsw());
             button(actions, "Проверить DMG внутри IPSW", v -> diagnoseDmgs());
             button(actions, "Разобрать заголовок encrcdsa", v -> inspectEncryptedRootHeader());
@@ -353,6 +355,62 @@ public class MainActivity extends Activity {
         setKernelStatus("Отчёт скопирован в буфер обмена.");
     }
 
+    private void confirmImportIpsw() {
+        new AlertDialog.Builder(this)
+            .setTitle("Предупреждение о совместимости")
+            .setMessage("Другие сборки iOS могут работать нестабильно или вообще не запускаться. Сейчас проверенный сценарий подготовки рассчитан на iPhone4,1 · iOS 6.1.3 · build 10B329. Для другой модели или версии могут отсутствовать ключи, поддержка формата и нужные компоненты. Импорт IPSW не означает, что прошивка сможет запуститься.")
+            .setPositiveButton("Продолжить", (dialog, which) -> chooseIpswFile())
+            .setNegativeButton("Отмена", null)
+            .show();
+    }
+
+    private void chooseIpswFile() {
+        Intent picker = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        picker.addCategory(Intent.CATEGORY_OPENABLE);
+        picker.setType("*/*");
+        picker.putExtra(Intent.EXTRA_TITLE, "Выбрать файл IPSW");
+        startActivityForResult(picker, PICK_IPSW_REQUEST);
+    }
+
+    private void importIpsw(Uri uri) {
+        setStatus("Импортирую IPSW во внутреннее хранилище приложения…");
+        worker.execute(() -> {
+            File dir = new File(getFilesDir(), "firmware");
+            File target = new File(dir, "imported-firmware.ipsw");
+            File temp = new File(dir, "imported-firmware.ipsw.part");
+            try {
+                if (!dir.exists() && !dir.mkdirs()) throw new Exception("Не удалось создать каталог firmware.");
+                long total = 0;
+                byte[] buffer = new byte[256 * 1024];
+                try (InputStream in = getContentResolver().openInputStream(uri);
+                     FileOutputStream out = new FileOutputStream(temp)) {
+                    if (in == null) throw new Exception("Не удалось открыть выбранный файл.");
+                    int n;
+                    while ((n = in.read(buffer)) != -1) {
+                        total += n;
+                        if (total > 20L * 1024 * 1024 * 1024) throw new Exception("Файл превышает лимит импорта 20 ГБ.");
+                        out.write(buffer, 0, n);
+                    }
+                    out.flush();
+                }
+                if (total < 4) throw new Exception("Файл слишком маленький для IPSW.");
+                byte[] signature = new byte[4];
+                try (InputStream in = new FileInputStream(temp)) {
+                    if (in.read(signature) != 4) throw new Exception("Не удалось прочитать заголовок файла.");
+                }
+                if (signature[0] != 'P' || signature[1] != 'K') throw new Exception("Файл не похож на IPSW: ZIP-сигнатура PK не найдена.");
+                if (target.exists() && !target.delete()) throw new Exception("Не удалось заменить предыдущий импорт.");
+                if (!temp.renameTo(target)) throw new Exception("Не удалось сохранить импортированный IPSW.");
+                downloadedIpsw = target;
+                setStatus("✓ IPSW импортирована.\\nРазмер: " + formatBytes(total) +
+                    "\\nФайл: " + target.getAbsolutePath() +
+                    "\\nАрхив проверен по ZIP-сигнатуре. Модель и совместимость прошивки ещё нужно проверить.\\nТеперь можно нажать «Распаковать IPSW».");
+            } catch (Exception e) {
+                temp.delete();
+                setStatus("Ошибка импорта IPSW: " + e.getMessage());
+            }
+        });
+    }
     private void chooseDylibs() {
         Intent picker = new Intent(Intent.ACTION_OPEN_DOCUMENT);
         picker.addCategory(Intent.CATEGORY_OPENABLE);
@@ -804,6 +862,10 @@ public class MainActivity extends Activity {
     @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
         if (resultCode != RESULT_OK || data == null) return;
+        if (requestCode == PICK_IPSW_REQUEST) {
+            if (data.getData() != null) importIpsw(data.getData());
+            return;
+        }
         if (requestCode == PICK_DYLIB_REQUEST) {
             inspectSelectedDylibs(data);
             return;
