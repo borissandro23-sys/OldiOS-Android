@@ -641,9 +641,16 @@ public class MainActivity extends Activity {
                 try (InputStream in = c.getInputStream()) {
                     JSONArray releases = new JSONArray(new String(readFully(in), java.nio.charset.StandardCharsets.UTF_8));
                     JSONObject release = null;
+                    String newestPublishedAt = "";
                     for (int i = 0; i < releases.length(); i++) {
                         JSONObject candidate = releases.getJSONObject(i);
-                        if (candidate.optBoolean("prerelease")) { release = candidate; break; }
+                        if (!candidate.optBoolean("prerelease")) continue;
+                        String publishedAt = candidate.optString("published_at",
+                            candidate.optString("created_at", ""));
+                        if (release == null || publishedAt.compareTo(newestPublishedAt) > 0) {
+                            release = candidate;
+                            newestPublishedAt = publishedAt;
+                        }
                     }
                     if (release == null) { setStatusIfHome("Пока нет опубликованных Pre-releases."); return; }
                     String tag = release.optString("tag_name", "");
