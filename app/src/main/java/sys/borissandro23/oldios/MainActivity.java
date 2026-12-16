@@ -593,7 +593,7 @@ public class MainActivity extends Activity {
                     throw new Exception("Недостаточно свободного места. Нужно примерно " + formatBytes(required) + ".");
                 }
                 setStatus("Проверяю encrcdsa v2 и запускаю расшифровку RootFS…");
-                final String firmwareKey = getString(R.string.rootfs_firmware_key);
+                final String firmwareKey = "d4685a3c01a0b6f762350191d98b8964d4c7af349aa84bacef828be9683514ccf44a8426";
                 String report = DmgV2Decryptor.decryptFirmware(extracted, output, firmwareKey, (done, total) -> {
                     int pct = (int) Math.min(1000, done * 1000 / total);
                     runOnUiThread(() -> {
