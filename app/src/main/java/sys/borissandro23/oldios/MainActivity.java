@@ -1135,15 +1135,16 @@ public class MainActivity extends Activity {
                     setStatus("Совпадений в Hardlink Audit нет. Скопируй полный RootFS отчёт.");
                     return;
                 }
+                final int copiedMatches = matches;
                 final String result = "HARDLINK AUDIT · СТРОКИ ПО ПРОБЛЕМНЫМ ССЫЛКАМ\n" +
-                    "Совпадений: " + matches + "\n" + selected;
+                    "Совпадений: " + copiedMatches + "\n" + selected;
                 runOnUiThread(() -> {
                     android.content.ClipboardManager clipboard =
                         (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
                     clipboard.setPrimaryClip(android.content.ClipData.newPlainText(
                         "OldiOS Hardlink Audit", result));
                     android.widget.Toast.makeText(this,
-                        "Скопировано строк: " + matches, android.widget.Toast.LENGTH_LONG).show();
+                        "Скопировано строк: " + copiedMatches, android.widget.Toast.LENGTH_LONG).show();
                 });
             } catch (Exception e) {
                 setStatus("Ошибка чтения Hardlink Audit: " + e.getMessage());
