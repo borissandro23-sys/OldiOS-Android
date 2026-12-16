@@ -78,14 +78,17 @@ public final class HfsxExtractor {
         final long parentId;
         final String name;
         final Fork dataFork;
+        final int fileMode;
         String relativePath;
         List<Extent> resolvedExtents;
-        FileEntry(long id, long parentId, String name, Fork dataFork) {
+        FileEntry(long id, long parentId, String name, Fork dataFork, int fileMode) {
             this.id = id;
             this.parentId = parentId;
             this.name = name;
             this.dataFork = dataFork;
+            this.fileMode = fileMode;
         }
+        boolean isSymlink() { return (fileMode & 0xF000) == 0xA000; }
     }
 
     private static final class ExtentKey {
@@ -460,6 +463,8 @@ public final class HfsxExtractor {
                 progress.update();
             }
 
+            int symlinkCount = writeSymlinkManifest(staging, catalog.files);
+
             // Keep the previous extraction until the new tree is completely ready.
             if (backup.exists() && !deleteRecursively(backup))
                 throw new IOException("Не удалось удалить предыдущую резервную копию.");
@@ -484,6 +489,8 @@ public final class HfsxExtractor {
                 .append("Извлечено файлов: ").append(progress.completedFiles).append('\n')
                 .append("Пустых файлов: ").append(emptyFiles).append('\n')
                 .append("Файлов с Extents Overflow: ").append(filesWithOverflow).append('\n')
+                .append("Символических ссылок в Catalog: ").append(countSymlinks(catalog.files)).append('\n')
+                .append("Цели ссылок записаны в manifest: ").append(symlinkCount).append('\n')
                 .append("Записано data fork: ").append(progress.writtenBytes).append(" байт\n")
                 .append("Неизвестных Catalog records: ").append(catalog.unknownRecords).append('\n')
                 .append("Записи Catalog обработаны: ").append(catalog.parsedRecords).append('\n')
@@ -537,8 +544,9 @@ public final class HfsxExtractor {
                     long fileId = UdifInspector.u32(bytes, dataStart + 8);
                     if (fileId == 0)
                         throw new IOException("File record имеет CNID 0.");
+                    int fileMode = UdifInspector.u16(bytes, dataStart + 42);
                     Fork dataFork = parseFork(bytes, dataStart + 88);
-                    catalog.files.add(new FileEntry(fileId, parentId, name, dataFork));
+                    catalog.files.add(new FileEntry(fileId, parentId, name, dataFork, fileMode));
                 } else if (recordType != 3 && recordType != 4) {
                     catalog.unknownRecords++;
                 }
@@ -552,6 +560,50 @@ public final class HfsxExtractor {
                 throw new IOException("CNID повторяется у файла/папки: " + file.id);
         }
         return catalog;
+    }
+
+    private static long countSymlinks(List<FileEntry> files) {
+        long count = 0;
+        for (FileEntry file : files) if (file.isSymlink()) count++;
+        return count;
+    }
+
+    /**
+     * Android extraction keeps HFS symbolic links as ordinary payload files.
+     * This sidecar preserves their Catalog type and target without creating
+     * host filesystem symlinks or allowing absolute iOS paths to escape RootFS.
+     */
+    private static int writeSymlinkManifest(File staging, List<FileEntry> files) throws Exception {
+        File manifest = new File(staging, ".oldios-symlinks.tsv");
+        int written = 0;
+        try (FileOutputStream output = new FileOutputStream(manifest)) {
+            for (FileEntry file : files) {
+                if (!file.isSymlink()) continue;
+                File payload = safeChild(staging, file.relativePath);
+                if (!payload.isFile() || payload.length() <= 0 || payload.length() > 4096) continue;
+                byte[] targetBytes = new byte[(int) payload.length()];
+                try (java.io.FileInputStream input = new java.io.FileInputStream(payload)) {
+                    int offset = 0;
+                    while (offset < targetBytes.length) {
+                        int n = input.read(targetBytes, offset, targetBytes.length - offset);
+                        if (n < 0) break;
+                        offset += n;
+                    }
+                    if (offset != targetBytes.length) continue;
+                }
+                String target = new String(targetBytes, StandardCharsets.UTF_8);
+                if (target.isEmpty() || target.indexOf('\n') >= 0 || target.indexOf('\r') >= 0) continue;
+                String line = android.util.Base64.encodeToString(
+                    file.relativePath.getBytes(StandardCharsets.UTF_8), android.util.Base64.NO_WRAP) +
+                    "\t" + android.util.Base64.encodeToString(
+                    targetBytes, android.util.Base64.NO_WRAP) + "\n";
+                output.write(line.getBytes(StandardCharsets.US_ASCII));
+                written++;
+            }
+            output.flush();
+            output.getFD().sync();
+        }
+        return written;
     }
 
     private static Map<ExtentKey, List<Extent>> parseExtentsOverflow(
