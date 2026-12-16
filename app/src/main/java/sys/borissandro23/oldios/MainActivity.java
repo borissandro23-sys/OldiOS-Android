@@ -311,6 +311,7 @@ public class MainActivity extends Activity {
         button(actions, "Расшифровать rootfs DMG", v -> decryptRootDmg());
         button(actions, "Проверить UDIF / BLKX", v -> inspectDecryptedRootDmg());
         button(actions, "Проверить HFSX", v -> inspectHfsxRootDmg());
+        button(actions, "Проверить Catalog B-tree", v -> inspectCatalogBtree());
         progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         progress.setMax(1000);
         actions.addView(progress, new LinearLayout.LayoutParams(-1, dp(8)));
@@ -601,6 +602,22 @@ public class MainActivity extends Activity {
                 setStatus(UdifInspector.inspectHfsx(image));
             } catch (Exception e) {
                 setStatus("ОШИБКА ПРОВЕРКИ HFSX\\n" + e.getMessage());
+            }
+        });
+    }
+
+    private void inspectCatalogBtree() {
+        File image = new File(getFilesDir(), "firmware/extracted/048-2613-005.decrypted.dmg");
+        if (!image.isFile()) {
+            setStatus("Сначала расшифруй 048-2613-005.dmg.");
+            return;
+        }
+        setStatus("Читаю Catalog fork и проверяю B-tree…");
+        worker.execute(() -> {
+            try {
+                setStatus(UdifInspector.inspectCatalogBtree(image));
+            } catch (Exception e) {
+                setStatus("ОШИБКА ПРОВЕРКИ CATALOG B-TREE\n" + e.getMessage());
             }
         });
     }
