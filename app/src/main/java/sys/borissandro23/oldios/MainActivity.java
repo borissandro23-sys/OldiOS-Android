@@ -954,8 +954,8 @@ public class MainActivity extends Activity {
             } catch (Exception e) {
                 String prefix = cancelHfsxExtraction ? "ИЗВЛЕЧЕНИЕ ОСТАНОВЛЕНО" :
                     "ОШИБКА ИЗВЛЕЧЕНИЯ HFSX";
-                lastHfsxExtractionReport = prefix + "\\n" + e.getMessage() +
-                    "\\nВременный каталог удалён; предыдущий готовый результат сохранён.";
+                lastHfsxExtractionReport = prefix + "\n" + e.getMessage() +
+                    "\nВременный каталог удалён; предыдущий готовый результат сохранён.";
                 setStatus(lastHfsxExtractionReport);
             } finally {
                 hfsxExtractionRunning = false;
