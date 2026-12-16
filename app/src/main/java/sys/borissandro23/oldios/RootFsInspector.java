@@ -2,11 +2,15 @@ package sys.borissandro23.oldios;
 
 import java.io.File;
 import java.io.FileInputStream;
+import java.io.InputStreamReader;
+import java.io.BufferedReader;
 import java.io.RandomAccessFile;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.HashMap;
 
 /** Read-only structural and Mach-O inventory for an extracted iOS RootFS. */
 public final class RootFsInspector {
@@ -42,6 +46,7 @@ public final class RootFsInspector {
         long armv7s;
         long arm64;
         long unreadable;
+        long symlinks;
     }
 
     public static Result inspect(File root) throws IOException {
@@ -50,6 +55,7 @@ public final class RootFsInspector {
 
         File canonicalRoot = root.getCanonicalFile();
         Counts counts = new Counts();
+        Map<String, String> hfsLinks = readHfsLinks(canonicalRoot, counts);
         scan(canonicalRoot, canonicalRoot, counts);
 
         List<Check> checks = new ArrayList<>();
@@ -59,7 +65,9 @@ public final class RootFsInspector {
         };
         List<String> missingDirs = new ArrayList<>();
         for (String p : requiredDirs) if (!new File(canonicalRoot, p).isDirectory()) missingDirs.add(p);
-        boolean hasVersion = new File(canonicalRoot, "System/Library/CoreServices/SystemVersion.plist").isFile();
+        File versionFile = resolveHfsPath(canonicalRoot,
+            "System/Library/CoreServices/SystemVersion.plist", hfsLinks);
+        boolean hasVersion = versionFile != null && versionFile.isFile();
         String systemDetail = "Каталогов проверено: " + requiredDirs.length +
             "; отсутствуют: " + (missingDirs.isEmpty() ? "нет" : join(missingDirs)) +
             "; SystemVersion.plist: " + (hasVersion ? "найден" : "не найден");
@@ -88,7 +96,7 @@ public final class RootFsInspector {
         List<String> foundLibraries = new ArrayList<>();
         List<String> missingLibraries = new ArrayList<>();
         for (String[] lib : libraries) {
-            File binary = frameworkBinary(canonicalRoot, lib[1]);
+            File binary = frameworkBinary(canonicalRoot, lib[1], hfsLinks);
             if (binary != null && binary.isFile()) foundLibraries.add(lib[0]);
             else missingLibraries.add(lib[0]);
         }
@@ -106,8 +114,8 @@ public final class RootFsInspector {
         List<String> foundBoot = new ArrayList<>();
         List<String> missingBoot = new ArrayList<>();
         for (String[] item : boot) {
-            File candidate = new File(canonicalRoot, item[1]);
-            if (candidate.isFile()) foundBoot.add(item[0]);
+            File candidate = resolveHfsPath(canonicalRoot, item[1], hfsLinks);
+            if (candidate != null && candidate.isFile()) foundBoot.add(item[0]);
             else missingBoot.add(item[0]);
         }
         String bootDetail = "Найдены: " + (foundBoot.isEmpty() ? "нет" : join(foundBoot)) +
@@ -120,7 +128,8 @@ public final class RootFsInspector {
         report.append("ПРОВЕРКА ROOTFS iOS 6.1.3\n");
         report.append("Каталог: ").append(canonicalRoot.getAbsolutePath()).append("\n");
         report.append("Файлов: ").append(counts.files).append("; папок: ").append(counts.directories).append("\n");
-        report.append("Mach-O: ").append(counts.machO).append("; ARM: ").append(counts.arm).append("\n\n");
+        report.append("Mach-O: ").append(counts.machO).append("; ARM: ").append(counts.arm).append("\n");
+        report.append("HFS symbolic links in manifest: ").append(counts.symlinks).append("\n\n");
         for (Check check : checks) {
             report.append(statusMark(check.status)).append(" ").append(check.name).append(": ")
                 .append(check.status).append("\n  ").append(check.detail).append("\n");
@@ -131,17 +140,104 @@ public final class RootFsInspector {
         return new Result(checks, report.toString());
     }
 
-    private static File frameworkBinary(File root, String relative) {
-        File direct = new File(root, relative);
-        if (direct.isFile()) return direct;
+    private static File frameworkBinary(File root, String relative, Map<String, String> links) {
+        File direct = resolveHfsPath(root, relative, links);
+        if (direct != null && direct.isFile()) return direct;
         int slash = relative.lastIndexOf('/');
         if (slash < 0) return null;
         String framework = relative.substring(0, slash);
         String name = relative.substring(slash + 1);
-        File versioned = new File(root, framework + "/Versions/A/" + name);
-        if (versioned.isFile()) return versioned;
-        File current = new File(root, framework + "/Versions/Current/" + name);
-        return current.isFile() ? current : null;
+        File versioned = resolveHfsPath(root, framework + "/Versions/A/" + name, links);
+        if (versioned != null && versioned.isFile()) return versioned;
+        File current = resolveHfsPath(root, framework + "/Versions/Current/" + name, links);
+        return current != null && current.isFile() ? current : null;
+    }
+
+    private static Map<String, String> readHfsLinks(File root, Counts counts) throws IOException {
+        Map<String, String> links = new HashMap<>();
+        File manifest = new File(root, ".oldios-symlinks.tsv");
+        if (!manifest.isFile()) return links;
+        try (BufferedReader reader = new BufferedReader(new InputStreamReader(
+                new FileInputStream(manifest), java.nio.charset.StandardCharsets.US_ASCII))) {
+            String line;
+            while ((line = reader.readLine()) != null) {
+                int tab = line.indexOf('\t');
+                if (tab <= 0 || tab == line.length() - 1) continue;
+                try {
+                    String linkPath = new String(android.util.Base64.decode(
+                        line.substring(0, tab), android.util.Base64.DEFAULT),
+                        java.nio.charset.StandardCharsets.UTF_8);
+                    String target = new String(android.util.Base64.decode(
+                        line.substring(tab + 1), android.util.Base64.DEFAULT),
+                        java.nio.charset.StandardCharsets.UTF_8);
+                    if (!linkPath.isEmpty() && !target.isEmpty() &&
+                        !linkPath.startsWith("/") && !linkPath.contains("\\") &&
+                        !linkPath.contains("../")) {
+                        links.put(linkPath, target);
+                    }
+                } catch (IllegalArgumentException ignored) {
+                    // Ignore malformed metadata entries; never treat them as paths.
+                }
+            }
+        }
+        counts.symlinks = links.size();
+        return links;
+    }
+
+    /** Resolve HFS links inside the extracted image namespace, never the Android root. */
+    private static File resolveHfsPath(File root, String relative, Map<String, String> links) {
+        String path = relative;
+        for (int depth = 0; depth < 40; depth++) {
+            String[] parts = path.split("/");
+            String prefix = "";
+            boolean replaced = false;
+            for (int i = 0; i < parts.length; i++) {
+                prefix = prefix.isEmpty() ? parts[i] : prefix + "/" + parts[i];
+                String target = links.get(prefix);
+                if (target == null) continue;
+                String parent = "";
+                int slash = prefix.lastIndexOf('/');
+                if (slash >= 0) parent = prefix.substring(0, slash);
+                String resolvedTarget = normalizeLinkTarget(parent, target);
+                if (resolvedTarget == null) return null;
+                StringBuilder next = new StringBuilder(resolvedTarget);
+                for (int j = i + 1; j < parts.length; j++) {
+                    if (!parts[j].isEmpty()) {
+                        if (next.length() > 0) next.append('/');
+                        next.append(parts[j]);
+                    }
+                }
+                path = next.toString();
+                replaced = true;
+                break;
+            }
+            if (!replaced) {
+                try {
+                    File candidate = new File(root, path).getCanonicalFile();
+                    String rootPath = root.getCanonicalPath() + File.separator;
+                    return candidate.getPath().startsWith(rootPath) ? candidate : null;
+                } catch (IOException e) {
+                    return null;
+                }
+            }
+        }
+        return null;
+    }
+
+    private static String normalizeLinkTarget(String parent, String target) {
+        String combined = target.startsWith("/") ? target.substring(1) :
+            (parent.isEmpty() ? target : parent + "/" + target);
+        List<String> stack = new ArrayList<>();
+        for (String part : combined.split("/")) {
+            if (part.isEmpty() || ".".equals(part)) continue;
+            if ("..".equals(part)) {
+                if (stack.isEmpty()) return null;
+                stack.remove(stack.size() - 1);
+            } else {
+                stack.add(part);
+            }
+        }
+        return join(stack);
     }
 
     private static void scan(File root, File directory, Counts counts) throws IOException {
@@ -155,6 +251,8 @@ public final class RootFsInspector {
             try { canonical = child.getCanonicalPath(); }
             catch (IOException e) { counts.unreadable++; continue; }
             if (!canonical.startsWith(root.getPath() + File.separator)) continue;
+            if (".oldios-symlinks.tsv".equals(child.getName()) && child.getParentFile().equals(root))
+                continue;
             if (child.isDirectory()) {
                 counts.directories++;
                 scan(root, child, counts);
