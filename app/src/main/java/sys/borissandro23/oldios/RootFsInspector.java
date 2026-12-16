@@ -183,9 +183,12 @@ public final class RootFsInspector {
         report.append("Mach-O: ").append(counts.machO).append("; ARM: ").append(counts.arm).append("\n");
         report.append("HFS symbolic links in manifest: ").append(counts.symlinks).append("\\n\\n");
         report.append("HFS SYMBOLIC LINK AUDIT").append('\n');
-        report.append("Всего: ").append(counts.symlinks).append("; неразрешённых: ").append(brokenLinks.size()).append('\n');
-        if (brokenLinks.isEmpty()) report.append("Неразрешённых ссылок нет.").append('\n');
-        else for (String item : brokenLinks) report.append("- ").append(item).append('\n');
+        report.append("Всего в manifest: ").append(counts.symlinks)
+            .append("; системных проверено: ").append(linkAudit.relevant)
+            .append("; найдено: ").append(linkAudit.resolved)
+            .append("; не найдено: ").append(linkAudit.broken.size()).append('\\n');
+        if (linkAudit.broken.isEmpty()) report.append("Битых системных ссылок нет.").append('\\n');
+        else for (String item : linkAudit.broken) report.append("- ").append(item).append('\\n');
         report.append("EXECUTABLE AUDIT\\n");
         for (ExecutableAudit a : executableAudits) {
             report.append("- ").append(a.name).append(": ").append(a.result).append("\\n");
