@@ -62,6 +62,7 @@ public final class RootFsInspector {
         long arm64;
         long unreadable;
         long symlinks;
+        final List<MachORecord> records = new ArrayList<>();
     }
 
     public static Result inspect(File root) throws IOException {
@@ -163,7 +164,7 @@ public final class RootFsInspector {
                 .append(check.status).append("\n  ").append(check.detail).append("\n");
         }
         report.append("\nОграничения проверки: анализируются извлечённые data fork. Resource fork, extended attributes, ");
-        report.append("права доступа и семантика HFS-ссылок не восстанавливались. Наличие файла не доказывает, ");
+        report.append("права доступа не восстанавливаются. HFS-ссылки разрешаются виртуально по manifest, реальные ссылки Android не создаются. Наличие файла не доказывает, ");
         report.append("что он является исполняемым или что его зависимости совместимы с Android.");
         return new Result(checks, report.toString());
     }
@@ -323,8 +324,9 @@ public final class RootFsInspector {
             MachORecord record = parseMachOSlice(in, 0, in.length(), path);
             if (record != null) {
                 counts.machO++;
-                int cpu = readIntAt(in, 4, raw == 0xcefaedfe || raw == 0xcffaedfe);
-                int subtype = readIntAt(in, 8, raw == 0xcefaedfe || raw == 0xcffaedfe);
+                boolean little = magic == 0xcefaedfe || magic == 0xcffaedfe;
+                int cpu = readIntAt(in, 4, little);
+                int subtype = readIntAt(in, 8, little);
                 countCpu(cpu, subtype, counts);
                 counts.records.add(record);
             }
