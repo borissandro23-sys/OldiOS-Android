@@ -3,16 +3,13 @@ package sys.borissandro23.oldios;
 import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileReader;
-import java.util.ArrayList;
-import java.util.List;
-import java.util.Locale;
 
 public final class KernelCompatibility {
     private KernelCompatibility() {}
 
     public static String inspect() {
         StringBuilder out = new StringBuilder();
-        out.append("KERNEL FEATURE AUDIT\\n");
+        out.append("KERNEL FEATURE AUDIT\n");
 
         boolean binder = existsAny("/dev/binder", "/dev/binderfs", "/dev/hwbinder");
         boolean ashmem = existsAny("/dev/ashmem", "/dev/ashmem_linux");
@@ -20,20 +17,21 @@ public final class KernelCompatibility {
         CgroupResult cgroups = checkCgroups();
 
         out.append("Binder: ").append(mark(binder))
-            .append(binder ? " обнаружен" : " не обнаружен").append('\\n');
+            .append(binder ? " обнаружен" : " не обнаружен").append('\n');
         out.append("Namespaces: ").append(mark(namespaces))
-            .append(namespaces ? " доступны" : " не подтверждены").append('\\n');
+            .append(namespaces ? " доступны" : " не подтверждены").append('\n');
         out.append("Cgroups: ").append(mark(cgroups.available))
-            .append(cgroups.detail).append('\\n');
-        out.append("Ashmem: ").append(ashmem ? "✓ обнаружен" : "! не обнаружен / может быть заменён другим механизмом").append('\\n');
+            .append(cgroups.detail).append('\n');
+        out.append("Ashmem: ").append(ashmem ? "✓ обнаружен" : "! не обнаружен / может быть заменён другим механизмом").append('\n');
         out.append("Проверка основана на доступности узлов и procfs; она не подтверждает конфигурацию runtime.");
         return out.toString();
     }
 
     private static boolean existsAny(String... paths) {
         for (String path : paths) {
-            try { if (new File(path).exists()) return true; }
-            catch (Exception ignored) {}
+            try {
+                if (new File(path).exists()) return true;
+            } catch (Exception ignored) {}
         }
         return false;
     }
@@ -83,6 +81,7 @@ public final class KernelCompatibility {
     private static final class CgroupResult {
         final boolean available;
         final String detail;
+
         CgroupResult(boolean available, String detail) {
             this.available = available;
             this.detail = detail;
