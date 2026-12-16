@@ -52,6 +52,9 @@ public class MainActivity extends Activity {
     private String lastKernelReport = "";
     private String lastReportText = "";
     private Button reportCopyButton;
+    private volatile boolean fullDiagnosticsRunning = false;
+    private volatile boolean cancelFullDiagnostics = false;
+    private volatile String fullDiagnosticReport = "";
 
     private final int BG = 0xFF10141D;
     private final int CARD = 0xFF1C2431;
@@ -217,11 +220,9 @@ public class MainActivity extends Activity {
             button(actions, "Проверить DMG внутри IPSW", v -> diagnoseDmgs());
             button(actions, "Разобрать заголовок encrcdsa", v -> inspectEncryptedRootHeader());
             button(actions, "Расшифровать RootFS DMG", v -> decryptRootDmg());
-            button(actions, "Проверить UDIF / BLKX", v -> inspectDecryptedRootDmg());
-            button(actions, "Проверить HFSX", v -> inspectHfsxRootDmg());
-            button(actions, "Проверить Catalog B-tree", v -> inspectCatalogBtree());
-            button(actions, "Проверить leaf-цепочку Catalog", v -> inspectCatalogLeaves());
-            button(actions, "Разобрать записи Catalog", v -> inspectCatalogRecords());
+            button(actions, "Запустить полную диагностику", v -> runFullDiagnostics());
+            button(actions, "Остановить диагностику", v -> requestStopFullDiagnostics());
+            button(actions, "Скопировать полный отчёт", v -> copyFullDiagnosticReport());
             progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
             progress.setMax(1000);
             actions.addView(progress, new LinearLayout.LayoutParams(-1, dp(8)));
@@ -723,6 +724,132 @@ public class MainActivity extends Activity {
         StringBuilder out = new StringBuilder();
         for (byte b : data) out.append(String.format(java.util.Locale.US, "%02x", b & 255));
         return out.toString();
+    }
+
+    private void runFullDiagnostics() {
+        if (fullDiagnosticsRunning) {
+            setStatus("Полная диагностика уже выполняется.");
+            return;
+        }
+        File image = new File(getFilesDir(), "firmware/extracted/048-2613-005.decrypted.dmg");
+        if (!image.isFile()) {
+            setStatus("Сначала расшифруй 048-2613-005.dmg.");
+            return;
+        }
+        fullDiagnosticsRunning = true;
+        cancelFullDiagnostics = false;
+        fullDiagnosticReport = "ПОЛНАЯ ДИАГНОСТИКА iOS 6.1.3\\nФайл: " + image.getName() +
+            "\\nРазмер: " + formatBytes(image.length()) + "\\n\\n";
+        setStatus(fullDiagnosticReport + "Подготовка проверок…");
+        worker.execute(() -> {
+            String[][] checks = {
+                {"1/6 · UDIF / RootFS и BLKX", "UDIF / BLKX"},
+                {"2/6 · HFSX", "HFSX"},
+                {"3/6 · Catalog B-tree", "Catalog B-tree"},
+                {"4/6 · Leaf-цепочка Catalog", "Leaf-цепочка Catalog"},
+                {"5/6 · Разбор записей Catalog", "Catalog records"}
+            };
+            String[] results = new String[checks.length];
+            boolean failed = false;
+            boolean stopped = false;
+            try {
+                for (int i = 0; i < checks.length; i++) {
+                    if (cancelFullDiagnostics) {
+                        stopped = true;
+                        break;
+                    }
+                    final int step = i;
+                    updateFullDiagnosticStatus(checks[i][0] + " — выполняется…");
+                    String report;
+                    try {
+                        switch (i) {
+                            case 0: report = UdifInspector.inspect(image); break;
+                            case 1: report = UdifInspector.inspectHfsx(image); break;
+                            case 2: report = UdifInspector.inspectCatalogBtree(image); break;
+                            case 3: report = UdifInspector.inspectCatalogLeaves(image); break;
+                            case 4: report = UdifInspector.inspectCatalogRecords(image); break;
+                            default: throw new IllegalStateException("Неизвестная проверка");
+                        }
+                    } catch (Exception e) {
+                        report = "ОШИБКА: " + e.getClass().getSimpleName() + ": " + e.getMessage();
+                    }
+                    boolean ok = isFullDiagnosticCheckSuccessful(i, report);
+                    results[i] = "===== " + checks[i][1] + " =====\\n" + report +
+                        "\\nРезультат этапа: " + (ok ? "OK" : "ОШИБКА") + "\\n";
+                    appendFullDiagnostic(results[i]);
+                    if (!ok) {
+                        failed = true;
+                        appendFullDiagnostic("Диагностика остановлена: предыдущая проверка не пройдена.\\n");
+                        break;
+                    }
+                }
+                if (cancelFullDiagnostics && !failed) stopped = true;
+                String ending = stopped ? "ДИАГНОСТИКА ОСТАНОВЛЕНА ПОЛЬЗОВАТЕЛЕМ." :
+                    failed ? "ДИАГНОСТИКА ЗАВЕРШЕНА С ОШИБКОЙ." :
+                    "ВСЕ ПРОВЕРКИ УСПЕШНО ЗАВЕРШЕНЫ.";
+                appendFullDiagnostic("\\n" + ending);
+                setStatus(fullDiagnosticReport);
+            } catch (Exception e) {
+                appendFullDiagnostic("\\nКРИТИЧЕСКАЯ ОШИБКА: " + e.getMessage());
+                setStatus(fullDiagnosticReport);
+            } finally {
+                fullDiagnosticsRunning = false;
+                cancelFullDiagnostics = false;
+            }
+        });
+    }
+
+    private boolean isFullDiagnosticCheckSuccessful(int index, String report) {
+        if (report == null || report.startsWith("ОШИБКА") ||
+            report.contains("НЕ ПОЛНОСТЬЮ ПРОЙДЕНА") || report.contains("Проверка BLKX: ОШИБКА"))
+            return false;
+        switch (index) {
+            case 0:
+                return report.contains("Koly trailer: OK") &&
+                    report.contains("Проверка BLKX: OK");
+            case 1: return report.contains("Проверка заголовка: OK");
+            case 2: return report.contains("Проверка Catalog B-tree: OK");
+            case 3: return report.contains("Проверка leaf-цепочки: OK");
+            case 4: return report.contains("Проверка Catalog records: OK");
+            default: return false;
+        }
+    }
+
+    private void updateFullDiagnosticStatus(String message) {
+        String snapshot = fullDiagnosticReport + "\\n" + message;
+        runOnUiThread(() -> {
+            if (status != null) status.setText(snapshot);
+        });
+    }
+
+    private void appendFullDiagnostic(String text) {
+        fullDiagnosticReport = fullDiagnosticReport + text + "\\n";
+        String snapshot = fullDiagnosticReport;
+        runOnUiThread(() -> {
+            if (status != null) status.setText(snapshot);
+        });
+    }
+
+    private void requestStopFullDiagnostics() {
+        if (!fullDiagnosticsRunning) {
+            setStatus("Полная диагностика сейчас не выполняется.");
+            return;
+        }
+        cancelFullDiagnostics = true;
+        setStatus(fullDiagnosticReport +
+            "\\nОстановка запрошена. Текущая проверка завершится, затем выполнение остановится.");
+    }
+
+    private void copyFullDiagnosticReport() {
+        String report = fullDiagnosticReport;
+        if (report == null || report.isEmpty()) {
+            android.widget.Toast.makeText(this, "Полный отчёт пока пуст", android.widget.Toast.LENGTH_SHORT).show();
+            return;
+        }
+        android.content.ClipboardManager clipboard =
+            (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+        clipboard.setPrimaryClip(android.content.ClipData.newPlainText("OldiOS-Android full diagnostic", report));
+        android.widget.Toast.makeText(this, "Полный отчёт скопирован", android.widget.Toast.LENGTH_SHORT).show();
     }
 
     private void inspectDecryptedRootDmg() {
