@@ -84,6 +84,7 @@ public final class RootFsInspector {
         Counts counts = new Counts();
         Map<String, String> hfsLinks = readHfsLinks(canonicalRoot, counts);
         scan(canonicalRoot, canonicalRoot, canonicalRoot, counts);
+        List<String> brokenLinks = auditHfsLinks(canonicalRoot, hfsLinks);
 
         List<Check> checks = new ArrayList<>();
         String[] requiredDirs = {
@@ -175,6 +176,10 @@ public final class RootFsInspector {
         report.append("Файлов: ").append(counts.files).append("; папок: ").append(counts.directories).append("\n");
         report.append("Mach-O: ").append(counts.machO).append("; ARM: ").append(counts.arm).append("\n");
         report.append("HFS symbolic links in manifest: ").append(counts.symlinks).append("\\n\\n");
+        report.append("HFS SYMBOLIC LINK AUDIT").append('\n');
+        report.append("Всего: ").append(counts.symlinks).append("; неразрешённых: ").append(brokenLinks.size()).append('\n');
+        if (brokenLinks.isEmpty()) report.append("Неразрешённых ссылок нет.").append('\n');
+        else for (String item : brokenLinks) report.append("- ").append(item).append('\n');
         report.append("EXECUTABLE AUDIT\\n");
         for (ExecutableAudit a : executableAudits) {
             report.append("- ").append(a.name).append(": ").append(a.result).append("\\n");
@@ -284,6 +289,23 @@ public final class RootFsInspector {
         }
         counts.symlinks = links.size();
         return links;
+    }
+
+    /** Return links whose final target does not exist inside the extracted RootFS. */
+    private static List<String> auditHfsLinks(File root, Map<String, String> links) {
+        List<String> broken = new ArrayList<>();
+        for (Map.Entry<String, String> entry : links.entrySet()) {
+            String linkPath = entry.getKey();
+            String target = entry.getValue();
+            File resolved = resolveHfsPath(root, linkPath, links);
+            if (resolved == null || !resolved.exists()) {
+                String resolvedPath = resolved == null ? "<outside-root-or-loop>" :
+                    root.toURI().relativize(resolved.toURI()).getPath();
+                broken.add(linkPath + " -> " + target + " [resolved: " + resolvedPath + "]");
+            }
+        }
+        java.util.Collections.sort(broken);
+        return broken;
     }
 
     /** Resolve HFS links inside the extracted image namespace, never the Android root. */
