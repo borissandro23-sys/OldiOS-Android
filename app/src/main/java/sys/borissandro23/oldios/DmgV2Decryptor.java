@@ -138,7 +138,11 @@ public final class DmgV2Decryptor {
                     System.arraycopy(digest, 0, iv, 0, iv.length);
 
                     aes.init(Cipher.DECRYPT_MODE, aesSpec, new IvParameterSpec(iv));
-                    out.write(aes.doFinal(encrypted));
+                    byte[] decrypted = aes.doFinal(encrypted);
+                    // The final encrypted block is padded to blockSize, but dataLen
+                    // describes the exact plaintext length. Do not write the padding.
+                    int plainBytes = (int) Math.min(blockSize, dataSize - block * blockSize);
+                    out.write(decrypted, 0, plainBytes);
 
                     processed += blockSize;
                     if (progress != null && (block % 256 == 255 || block + 1 == blockCount)) {
