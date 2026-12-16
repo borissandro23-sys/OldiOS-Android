@@ -47,6 +47,7 @@ public class MainActivity extends Activity {
     private int selectedFirmware = -1;
     private File downloadedIpsw;
     private String screen = "home";
+    private int wizardStep = 0;
     private String lastKernelReport = "";
     private String lastReportText = "";
     private Button reportCopyButton;
@@ -128,29 +129,112 @@ public class MainActivity extends Activity {
     }
 
     private void showHome() {
-        screen = "home";
-        base("OldiOS-Android", "Мастер подготовки среды iOS 6.1.3");
-        LinearLayout hardware = card(page);
-        addText(hardware, "1. Проверка устройства", 19, WHITE, true);
-        addText(hardware, "Процессор, ABI, Linux-ядро, память, графика и свободное место.", 14, MUTED, false);
-        button(hardware, "Открыть проверку", v -> showHardware());
+        showWizardStep(0);
+    }
 
-        LinearLayout firmware = card(page);
-        addText(firmware, "2. Подготовка IPSW", 19, WHITE, true);
-        addText(firmware, "Найти iOS 6.1.3, скачать с Apple, проверить и распаковать архив.", 14, MUTED, false);
-        button(firmware, "Открыть прошивки", v -> showFirmware());
+    private void addWizardNavigation(int step) {
+        LinearLayout nav = new LinearLayout(this);
+        nav.setOrientation(LinearLayout.HORIZONTAL);
+        nav.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams row = new LinearLayout.LayoutParams(-1, -2);
+        row.topMargin = dp(18);
+        page.addView(nav, row);
 
-        LinearLayout kernel = card(page);
-        addText(kernel, "3. iKernel-6 · ARM Mach-O", 19, WHITE, true);
-        addText(kernel, "Нативный загрузчик проверяет исполняемый файл iOS и строит карту сегментов.", 14, MUTED, false);
-        button(kernel, "Открыть iKernel-6", v -> showKernel6());
+        if (step > 0) {
+            Button back = new Button(this);
+            back.setText("Назад");
+            back.setAllCaps(false);
+            back.setOnClickListener(v -> showWizardStep(step - 1));
+            nav.addView(back, new LinearLayout.LayoutParams(0, -2, 1));
+        } else {
+            View spacer = new View(this);
+            nav.addView(spacer, new LinearLayout.LayoutParams(0, 1, 1));
+        }
 
-        LinearLayout updates = card(page);
-        addText(updates, "Обновления", 17, WHITE, true);
-        addText(updates, "Приложение проверяет GitHub Pre-releases при запуске.", 14, MUTED, false);
-        button(updates, "Проверить сейчас", v -> checkForUpdates());
-        status = text("Готово.", 13, MUTED, false);
-        page.addView(status);
+        Button next = new Button(this);
+        next.setText(step == 3 ? "Завершить" : "Далее  →");
+        next.setAllCaps(false);
+        next.setOnClickListener(v -> {
+            if (step == 3) showHome();
+            else showWizardStep(step + 1);
+        });
+        nav.addView(next, new LinearLayout.LayoutParams(0, -2, 1));
+    }
+
+    private void showWizardStep(int step) {
+        wizardStep = Math.max(0, Math.min(3, step));
+        if (wizardStep == 0) {
+            screen = "home";
+            base("Welcome to Old iOS Android", "Мастер подготовки iOS 6.1.3 на Android");
+            LinearLayout welcome = card(page);
+            addText(welcome, "Выбери семейство устройства", 19, WHITE, true);
+            addText(welcome, "Сейчас доступна подготовка прошивки iPhone4,1 (iPhone 4S). Поддержка iPad появится позже.", 14, MUTED, false);
+            Button iphone = button(welcome, "iPhone · iPhone 4S (iPhone4,1)", v -> {
+                deviceField = null;
+                showWizardStep(1);
+            });
+            Button ipad = button(welcome, "iPad · скоро", v -> {
+                new AlertDialog.Builder(this).setTitle("Поддержка iPad")
+                    .setMessage("Для iPad пока нет проверенного профиля прошивки и ключа расшифровки.")
+                    .setPositiveButton("Понятно", null).show();
+            });
+            ipad.setEnabled(false);
+            addText(page, "01 / 04", 13, MUTED, true);
+        } else if (wizardStep == 1) {
+            screen = "wizard_hardware";
+            base("Проверка ядра и устройства", "02 / 04 · совместимость Android");
+            LinearLayout c = card(page);
+            addText(c, "Системная диагностика", 18, WHITE, true);
+            addText(c, "Считаем архитектуру ARM, ABI, версию Linux, память, OpenGL ES и свободное место.", 14, MUTED, false);
+            status = text("Нажми «Проверить устройство», чтобы собрать данные.", 13, MUTED, false);
+            c.addView(status);
+            button(c, "Проверить устройство", v -> runHardwareChecks());
+            addText(page, "Проверка показывает возможности Android. Она ещё не подтверждает совместимость ядра Linux с Darwin/XNU.", 13, MUTED, false);
+            addWizardNavigation(1);
+        } else if (wizardStep == 2) {
+            screen = "firmware";
+            base("Загрузка и подготовка iOS", "03 / 04 · IPSW → RootFS → проверки");
+            LinearLayout choose = card(page);
+            addText(choose, "Модель устройства", 16, WHITE, true);
+            deviceField = new EditText(this);
+            deviceField.setSingleLine(true);
+            deviceField.setText("iPhone4,1");
+            deviceField.setHint("Например, iPhone4,1");
+            choose.addView(deviceField);
+            button(choose, "Найти iOS 6.1.3", v -> findFirmwares());
+
+            LinearLayout actions = card(page);
+            addText(actions, "Подготовка системы", 16, WHITE, true);
+            button(actions, "Скачать выбранную IPSW", v -> downloadSelected());
+            button(actions, "Распаковать IPSW", v -> extractIpsw());
+            button(actions, "Проверить DMG внутри IPSW", v -> diagnoseDmgs());
+            button(actions, "Разобрать заголовок encrcdsa", v -> inspectEncryptedRootHeader());
+            button(actions, "Расшифровать RootFS DMG", v -> decryptRootDmg());
+            button(actions, "Проверить UDIF / BLKX", v -> inspectDecryptedRootDmg());
+            button(actions, "Проверить HFSX", v -> inspectHfsxRootDmg());
+            button(actions, "Проверить Catalog B-tree", v -> inspectCatalogBtree());
+            progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+            progress.setMax(1000);
+            actions.addView(progress, new LinearLayout.LayoutParams(-1, dp(8)));
+            status = text("Найди IPSW для iPhone4,1. Файл будет сохранён в приватной папке приложения.", 14, MUTED, false);
+            actions.addView(status);
+            reportCopyButton = button(actions, "Скопировать отчёт", v -> copyCurrentReport());
+            reportCopyButton.setEnabled(!lastReportText.isEmpty());
+            addText(page, "IPSW распаковывается внутри приложения. Прошивка физического iPhone или iPad не выполняется.", 13, MUTED, false);
+            addWizardNavigation(2);
+        } else {
+            screen = "wizard_launch";
+            base("Первый запуск", "04 / 04 · подготовленная среда");
+            LinearLayout c = card(page);
+            addText(c, "RootFS iOS 6.1.3", 18, WHITE, true);
+            addText(c, "После расшифровки и проверок образ будет подготовлен для следующего этапа разработки.", 14, MUTED, false);
+            addText(c, "Сейчас приложение умеет расшифровать RootFS, разобрать UDIF/BLKX, проверить заголовок HFSX и прочитать заголовок Catalog B-tree.", 13, MUTED, false);
+            LinearLayout note = card(page);
+            addText(note, "Состояние запуска", 16, WHITE, true);
+            addText(note, "SpringBoard пока не запускается. Для этого ещё нужны чтение файлов каталога, извлечение системных библиотек и совместимая среда выполнения Darwin/UIKit.", 14, AMBER, false);
+            button(page, "Открыть iKernel-6", v -> showKernel6());
+            addWizardNavigation(3);
+        }
     }
 
     private void showHardware() {
