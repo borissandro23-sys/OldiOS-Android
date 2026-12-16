@@ -186,9 +186,9 @@ public final class RootFsInspector {
         report.append("Всего в manifest: ").append(counts.symlinks)
             .append("; системных проверено: ").append(linkAudit.relevant)
             .append("; найдено: ").append(linkAudit.resolved)
-            .append("; не найдено: ").append(linkAudit.broken.size()).append('\\n');
-        if (linkAudit.broken.isEmpty()) report.append("Битых системных ссылок нет.").append('\\n');
-        else for (String item : linkAudit.broken) report.append("- ").append(item).append('\\n');
+            .append("; не найдено: ").append(linkAudit.broken.size()).append('\n');
+        if (linkAudit.broken.isEmpty()) report.append("Битых системных ссылок нет.").append('\n');
+        else for (String item : linkAudit.broken) report.append("- ").append(item).append('\n');
         report.append("EXECUTABLE AUDIT\\n");
         for (ExecutableAudit a : executableAudits) {
             report.append("- ").append(a.name).append(": ").append(a.result).append("\\n");
