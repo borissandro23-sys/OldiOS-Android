@@ -181,6 +181,9 @@ public class MainActivity extends Activity {
             });
             ipad.setEnabled(false);
             button(welcome, "Импортировать IPSW с устройства", v -> confirmImportIpsw());
+            button(welcome, "Проверить обновление", v -> checkForUpdates());
+            status = text("Проверка обновлений доступна вручную.", 13, MUTED, false);
+            welcome.addView(status);
             addText(page, "01 / 04", 13, MUTED, true);
         } else if (wizardStep == 1) {
             screen = "wizard_hardware";
