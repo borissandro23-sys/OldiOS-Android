@@ -576,7 +576,7 @@ public class MainActivity extends Activity {
     private void decryptRootDmg() {
         String device = deviceField == null ? "" : deviceField.getText().toString().trim();
         if (!"iPhone4,1".equals(device)) {
-            setStatus("Встроенный ключ сейчас настроен только для iPhone4,1 · iOS 6.1.3 · build 10B329.");
+            setStatus("Встроенный firmware key настроен только для iPhone4,1 · iOS 6.1.3 · build 10B329.");
             return;
         }
         File extracted = new File(getFilesDir(), "firmware/extracted/048-2613-005.dmg");
@@ -587,34 +587,27 @@ public class MainActivity extends Activity {
         worker.execute(() -> {
             File output = new File(extracted.getParentFile(), "048-2613-005.decrypted.dmg");
             try {
-                long required = Math.max(0, extracted.length() - 0x500) + 64L * 1024 * 1024;
+                long required = extracted.length() + 32L * 1024 * 1024;
                 StatFs fs = new StatFs(getFilesDir().getAbsolutePath());
                 if (fs.getAvailableBytes() < required) {
-                    throw new Exception("Недостаточно свободного места для расшифрованного DMG. Нужно примерно " +
-                        formatBytes(required) + ".");
+                    throw new Exception("Недостаточно свободного места. Нужно примерно " + formatBytes(required) + ".");
                 }
-                setStatus("Расшифровываю rootfs DMG · VFDecrypt AES-128-CBC…");
-                // The key is listed for iPhone4,1 / iOS 6.1.3 / build 10B329
-                // on The Apple Wiki. It is kept in-app for this exact firmware only.
-                final String key = "d4685a3c01a0b6f762350191d98b8964d4c7af349aa84bacef828be9683514ccf44a8426";
-                DmgDecryptor.decryptV1(extracted, output, key, (done, total) -> {
+                setStatus("Проверяю encrcdsa v2 и запускаю расшифровку RootFS…");
+                final String firmwareKey = getString(R.string.rootfs_firmware_key);
+                String report = DmgV2Decryptor.decryptFirmware(extracted, output, firmwareKey, (done, total) -> {
                     int pct = (int) Math.min(1000, done * 1000 / total);
                     runOnUiThread(() -> {
                         if (progress != null) progress.setProgress(pct);
-                        if (status != null) status.setText("Расшифровка rootfs DMG: " + (pct / 10) +
-                            "% · " + formatBytes(done) + " / " + formatBytes(total));
+                        if (status != null) status.setText("Расшифровка encrcdsa v2: " + (pct / 10) + "% · " + formatBytes(done) + " / " + formatBytes(total));
                     });
                 });
-                setStatus("✓ Rootfs DMG расшифрован.\nФайл: " + output.getAbsolutePath() +
-                    "\nРазмер: " + formatBytes(output.length()) +
-                    "\nСледующий этап: чтение HFS+ тома и извлечение /Applications и системных библиотек.");
+                setStatus(report);
             } catch (Exception e) {
                 if (output.exists()) output.delete();
-                setStatus("Ошибка расшифровки DMG: " + e.getMessage());
+                setStatus("ОШИБКА РАСШИФРОВКИ ENCRCDSA V2\n" + e.getMessage() + "\nИсходный DMG не изменён. Неудачный результат удалён.");
             }
         });
     }
-
     private byte[] readFully(InputStream in) throws Exception {
         java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
         byte[] b = new byte[8192]; int n;
