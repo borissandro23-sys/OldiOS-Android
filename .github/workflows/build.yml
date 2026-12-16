@@ -21,7 +21,7 @@ jobs:
         id: version
         shell: bash
         run: |
-          PATCH=$((GITHUB_RUN_NUMBER - 111))
+          PATCH=$((GITHUB_RUN_NUMBER - 112))
           if [ "$PATCH" -lt 0 ]; then PATCH=0; fi
           echo "name=0.3.$PATCH" >> "$GITHUB_OUTPUT"
           echo "tag=v0.3.$PATCH" >> "$GITHUB_OUTPUT"
