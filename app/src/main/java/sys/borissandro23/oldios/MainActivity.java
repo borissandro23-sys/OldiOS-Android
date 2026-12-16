@@ -181,6 +181,7 @@ public class MainActivity extends Activity {
                     .setPositiveButton("Понятно", null).show();
             });
             ipad.setEnabled(false);
+            button(welcome, "Импортировать IPSW с устройства", v -> confirmImportIpsw());
             addText(page, "01 / 04", 13, MUTED, true);
         } else if (wizardStep == 1) {
             screen = "wizard_hardware";
@@ -204,7 +205,7 @@ public class MainActivity extends Activity {
             deviceField.setHint("Например, iPhone4,1");
             choose.addView(deviceField);
             button(choose, "Найти iOS 6.1.3", v -> findFirmwares());
-            button(choose, "Импортировать IPSW с устройства", v -> confirmImportIpsw());
+
 
             LinearLayout actions = card(page);
             addText(actions, "Подготовка системы", 16, WHITE, true);
