@@ -291,34 +291,61 @@ public final class RootFsInspector {
         return links;
     }
 
-    /** Return links whose final target does not exist inside the extracted RootFS. */
+    /** Audit the same system-link families selected by DMG_Symlink_Finder. */
     private static List<String> auditHfsLinks(File root, Map<String, String> links) {
         List<String> broken = new ArrayList<>();
         for (Map.Entry<String, String> entry : links.entrySet()) {
             String linkPath = entry.getKey();
             String target = entry.getValue();
             File resolved = resolveHfsPath(root, linkPath, links);
+            String resolvedPath = resolved == null ? null :
+                root.toURI().relativize(resolved.toURI()).getPath();
+            if (!isRelevantHfsLink(linkPath, resolvedPath)) continue;
             if (resolved == null || !resolved.exists()) {
-                String resolvedPath = resolved == null ? "<outside-root-or-loop>" :
-                    root.toURI().relativize(resolved.toURI()).getPath();
-                broken.add(linkPath + " -> " + target + " [resolved: " + resolvedPath + "]");
+                String reason = resolved == null ? "cycle-or-outside-root" :
+                    "missing-target";
+                broken.add(linkPath + " -> " + target + " [resolved: " +
+                    (resolvedPath == null ? "<unresolved>" : resolvedPath) +
+                    "; reason: " + reason + "]");
             }
         }
         java.util.Collections.sort(broken);
         return broken;
     }
 
-    /** Resolve HFS links inside the extracted image namespace, never the Android root. */
+    private static boolean isRelevantHfsLink(String linkPath, String resolvedPath) {
+        String[] prefixes = {
+            "System/Library/Frameworks/",
+            "System/Library/PrivateFrameworks/",
+            "usr/lib/",
+            "System/Library/Filesystems/",
+            "sbin/"
+        };
+        for (String prefix : prefixes) {
+            if (linkPath.startsWith(prefix) ||
+                (resolvedPath != null && resolvedPath.startsWith(prefix))) return true;
+        }
+        return false;
+    }
+
+    /** Resolve HFS links inside the extracted image namespace, detecting loops. */
     private static File resolveHfsPath(File root, String relative, Map<String, String> links) {
+        return resolveHfsPath(root, relative, links, new java.util.HashSet<String>());
+    }
+
+    private static File resolveHfsPath(File root, String relative, Map<String, String> links,
+                                        java.util.Set<String> visited) {
         String path = relative;
         for (int depth = 0; depth < 40; depth++) {
             String[] parts = path.split("/");
             String prefix = "";
             boolean replaced = false;
             for (int i = 0; i < parts.length; i++) {
+                if (parts[i].isEmpty() || ".".equals(parts[i])) continue;
                 prefix = prefix.isEmpty() ? parts[i] : prefix + "/" + parts[i];
                 String target = links.get(prefix);
                 if (target == null) continue;
+                if (!visited.add(prefix)) return null;
                 String parent = "";
                 int slash = prefix.lastIndexOf('/');
                 if (slash >= 0) parent = prefix.substring(0, slash);
@@ -326,7 +353,7 @@ public final class RootFsInspector {
                 if (resolvedTarget == null) return null;
                 StringBuilder next = new StringBuilder(resolvedTarget);
                 for (int j = i + 1; j < parts.length; j++) {
-                    if (!parts[j].isEmpty()) {
+                    if (!parts[j].isEmpty() && !".".equals(parts[j])) {
                         if (next.length() > 0) next.append('/');
                         next.append(parts[j]);
                     }
