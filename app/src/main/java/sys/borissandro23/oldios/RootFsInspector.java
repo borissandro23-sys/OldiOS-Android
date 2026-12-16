@@ -36,6 +36,21 @@ public final class RootFsInspector {
         }
     }
 
+    private static final class MachORecord {
+        String path;
+        String format;
+        String architecture;
+        String fileType;
+        int ncmds;
+        int sizeofcmds;
+        boolean parsed;
+        boolean encrypted;
+        int cryptid;
+        final List<String> dylibs = new ArrayList<>();
+        final List<String> rpaths = new ArrayList<>();
+        String error = "";
+    }
+
     private static final class Counts {
         long files;
         long directories;
@@ -56,7 +71,7 @@ public final class RootFsInspector {
         File canonicalRoot = root.getCanonicalFile();
         Counts counts = new Counts();
         Map<String, String> hfsLinks = readHfsLinks(canonicalRoot, counts);
-        scan(canonicalRoot, canonicalRoot, counts);
+        scan(canonicalRoot, canonicalRoot, canonicalRoot, counts);
 
         List<Check> checks = new ArrayList<>();
         String[] requiredDirs = {
@@ -129,7 +144,20 @@ public final class RootFsInspector {
         report.append("Каталог: ").append(canonicalRoot.getAbsolutePath()).append("\n");
         report.append("Файлов: ").append(counts.files).append("; папок: ").append(counts.directories).append("\n");
         report.append("Mach-O: ").append(counts.machO).append("; ARM: ").append(counts.arm).append("\n");
-        report.append("HFS symbolic links in manifest: ").append(counts.symlinks).append("\n\n");
+        report.append("HFS symbolic links in manifest: ").append(counts.symlinks).append("\\n\\n");
+        report.append("MACH-O INVENTORY / LOAD COMMANDS\\n");
+        if (counts.records.isEmpty()) report.append("Mach-O headers not parsed.\\n");
+        for (MachORecord m : counts.records) {
+            report.append("- ").append(m.path).append("\\n");
+            report.append("  ").append(m.format).append("; ").append(m.architecture)
+                .append("; ").append(m.fileType).append("; ncmds=").append(m.ncmds)
+                .append("; sizeofcmds=").append(m.sizeofcmds).append("\\n");
+            report.append("  LC_ENCRYPTION_INFO: ").append(m.encrypted ? "cryptid=" + m.cryptid : "нет").append("\\n");
+            for (String dep : m.dylibs) report.append("  DYLIB: ").append(dep).append("\\n");
+            for (String rp : m.rpaths) report.append("  RPATH: ").append(rp).append("\\n");
+            if (!m.error.isEmpty()) report.append("  PARSE WARNING: ").append(m.error).append("\\n");
+        }
+        report.append("\\n");
         for (Check check : checks) {
             report.append(statusMark(check.status)).append(" ").append(check.name).append(": ")
                 .append(check.status).append("\n  ").append(check.detail).append("\n");
@@ -245,7 +273,7 @@ public final class RootFsInspector {
         return normalized.toString();
     }
 
-    private static void scan(File root, File directory, Counts counts) throws IOException {
+    private static void scan(File root, File directory, File current, Counts counts) throws IOException {
         File[] children = directory.listFiles();
         if (children == null) {
             counts.unreadable++;
@@ -258,49 +286,170 @@ public final class RootFsInspector {
             if (!canonical.startsWith(root.getPath() + File.separator)) continue;
             if (".oldios-symlinks.tsv".equals(child.getName()) && child.getParentFile().equals(root))
                 continue;
+            String relative = root.toURI().relativize(child.toURI()).getPath();
             if (child.isDirectory()) {
                 counts.directories++;
-                scan(root, child, counts);
+                scan(root, child, child, counts);
             } else if (child.isFile()) {
                 counts.files++;
-                inspectMachO(child, counts);
+                inspectMachO(child, relative, counts);
             }
         }
     }
 
-    private static void inspectMachO(File file, Counts counts) {
+    private static void inspectMachO(File file, String path, Counts counts) {
         try (RandomAccessFile in = new RandomAccessFile(file, "r")) {
             if (in.length() < 4) return;
-            byte[] head = new byte[(int) Math.min(4096, in.length())];
-            in.readFully(head);
-            int magicBE = readIntBE(head, 0);
-            if (magicBE == 0xcafebabe || magicBE == 0xcafebabf) {
+            int magic = readIntBEAt(in, 0);
+            if (magic == 0xcafebabe || magic == 0xcafebabf) {
                 counts.machO++;
-                if (head.length < 8) return;
-                long n = readIntBE(head, 4) & 0xffffffffL;
-                int entrySize = magicBE == 0xcafebabf ? 32 : 20;
-                if (n > 64) n = 64;
+                int n = (int)Math.min(64, readUInt32BE(in, 4));
+                int entrySize = magic == 0xcafebabf ? 32 : 20;
                 for (int i = 0; i < n; i++) {
-                    int off = 8 + i * entrySize;
-                    if (off + 8 > head.length) break;
-                    countCpu(readIntBE(head, off), readIntBE(head, off + 4), counts);
+                    long entry = 8L + (long)i * entrySize;
+                    if (entry + entrySize > in.length()) break;
+                    int cpu = readIntBEAt(in, entry);
+                    int subtype = readIntBEAt(in, entry + 4);
+                    long offset = magic == 0xcafebabf ? readInt64BEAt(in, entry + 8) : readUInt32BE(in, entry + 8);
+                    long size = magic == 0xcafebabf ? readInt64BEAt(in, entry + 16) : readUInt32BE(in, entry + 12);
+                    countCpu(cpu, subtype, counts);
+                    if (offset >= 0 && size >= 28 && offset <= in.length() - size) {
+                        MachORecord record = parseMachOSlice(in, offset, size, path + " [fat slice " + i + "]");
+                        counts.records.add(record);
+                    }
                 }
                 return;
             }
-            int magicLE = readIntLE(head, 0);
-            if (magicLE == 0xfeedface || magicLE == 0xfeedfacf ||
-                magicLE == 0xcefaedfe || magicLE == 0xcffaedfe) {
+            MachORecord record = parseMachOSlice(in, 0, in.length(), path);
+            if (record != null) {
                 counts.machO++;
-                if (head.length >= 12) {
-                    boolean little = magicLE == 0xfeedface || magicLE == 0xfeedfacf;
-                    int cpu = little ? readIntLE(head, 4) : readIntBE(head, 4);
-                    int subtype = little ? readIntLE(head, 8) : readIntBE(head, 8);
+                int cpu = architectureCpu(record.architecture);
+                if (cpu != 0) {
+                    int subtype = readIntBEAt(in, 8);
                     countCpu(cpu, subtype, counts);
                 }
+                counts.records.add(record);
             }
         } catch (Exception e) {
             counts.unreadable++;
         }
+    }
+
+    private static MachORecord parseMachOSlice(RandomAccessFile in, long base, long size, String path) throws IOException {
+        if (size < 28) return null;
+        int raw = readIntBEAt(in, base);
+        boolean little = raw == 0xcefaedfe || raw == 0xcffaedfe;
+        boolean is64 = raw == 0xfeedfacf || raw == 0xcffaedfe;
+        if (!(raw == 0xfeedface || raw == 0xfeedfacf || raw == 0xcefaedfe || raw == 0xcffaedfe))
+            return null;
+        int headerSize = is64 ? 32 : 28;
+        if (size < headerSize) return null;
+        int cpu = readIntAt(in, base + 4, little);
+        int subtype = readIntAt(in, base + 8, little);
+        int filetype = readIntAt(in, base + 12, little);
+        long ncmds = readUIntAt(in, base + 16, little);
+        long sizeofcmds = readUIntAt(in, base + 20, little);
+        MachORecord r = new MachORecord();
+        r.path = path;
+        r.format = is64 ? (little ? "Mach-O 64 LE" : "Mach-O 64 BE") :
+            (little ? "Mach-O 32 LE" : "Mach-O 32 BE");
+        r.architecture = cpuName(cpu, subtype);
+        r.fileType = fileTypeName(filetype);
+        r.ncmds = (int)Math.min(ncmds, Integer.MAX_VALUE);
+        r.sizeofcmds = (int)Math.min(sizeofcmds, Integer.MAX_VALUE);
+        long commandStart = base + headerSize;
+        long commandEnd = commandStart + sizeofcmds;
+        if (ncmds > 4096 || sizeofcmds > size - headerSize || commandEnd < commandStart) {
+            r.error = "некорректные границы load commands";
+            return r;
+        }
+        for (int i = 0; i < ncmds; i++) {
+            if (commandStart + 8 > commandEnd) { r.error = "обрезанный load command"; break; }
+            int cmd = readIntAt(in, commandStart, little);
+            long cmdsize = readUIntAt(in, commandStart + 4, little);
+            if (cmdsize < 8 || cmdsize > commandEnd - commandStart) {
+                r.error = "некорректный cmdsize";
+                break;
+            }
+            int baseCmd = cmd & 0x7fffffff;
+            if (baseCmd == 0x0c || baseCmd == 0x18 || baseCmd == 0x1f || baseCmd == 0x23) {
+                if (cmdsize >= 24) {
+                    long nameOffset = readUIntAt(in, commandStart + 8, little);
+                    String name = readCString(in, commandStart + nameOffset, commandStart + cmdsize);
+                    if (!name.isEmpty()) r.dylibs.add(name);
+                }
+            } else if (baseCmd == 0x1c && cmdsize >= 12) {
+                long nameOffset = readUIntAt(in, commandStart + 8, little);
+                String name = readCString(in, commandStart + nameOffset, commandStart + cmdsize);
+                if (!name.isEmpty()) r.rpaths.add(name);
+            } else if ((cmd == 0x21 || cmd == 0x2c) && cmdsize >= 20) {
+                r.encrypted = true;
+                r.cryptid = readIntAt(in, commandStart + 16, little);
+            }
+            commandStart += cmdsize;
+        }
+        r.parsed = r.error.isEmpty();
+        return r;
+    }
+
+    private static String readCString(RandomAccessFile in, long start, long end) throws IOException {
+        if (start < 0 || start >= end || end - start > 65536) return "";
+        StringBuilder b = new StringBuilder();
+        for (long p = start; p < end && b.length() < 4096; p++) {
+            int v = in.read();
+            if (v < 0) break;
+            if (v == 0) break;
+            b.append((char)v);
+        }
+        return b.toString();
+    }
+
+    private static int readIntAt(RandomAccessFile in, long p, boolean little) throws IOException {
+        int a=in.read(), b=in.read(), c=in.read(), d=in.read();
+        if ((a|b|c|d) < 0) throw new IOException("EOF");
+        return little ? (d<<24)|(c<<16)|(b<<8)|a : (a<<24)|(b<<16)|(c<<8)|d;
+    }
+    private static long readUIntAt(RandomAccessFile in, long p, boolean little) throws IOException {
+        in.seek(p); return readIntAt(in,p,little) & 0xffffffffL;
+    }
+    private static int readIntBEAt(RandomAccessFile in, long p) throws IOException {
+        in.seek(p); return readIntAt(in,p,false);
+    }
+    private static long readUInt32BE(RandomAccessFile in, long p) throws IOException {
+        return readIntBEAt(in,p) & 0xffffffffL;
+    }
+    private static long readInt64BEAt(RandomAccessFile in, long p) throws IOException {
+        in.seek(p); long hi=readUInt32BE(in,p); long lo=readUInt32BE(in,p+4);
+        return (hi<<32)|lo;
+    }
+    private static String cpuName(int cpu, int subtype) {
+        if (cpu == 12) {
+            int sub=subtype & 0x00ffffff;
+            return sub==6 ? "ARMv6" : sub==9 ? "ARMv7" : sub==11 ? "ARMv7s" : "ARM";
+        }
+        if (cpu == 0x0100000c) return "ARM64";
+        if (cpu == 7) return "x86";
+        if (cpu == 0x01000007) return "x86_64";
+        return "CPU 0x" + Integer.toHexString(cpu);
+    }
+    private static int architectureCpu(String arch) {
+        if (arch.startsWith("ARM")) return arch.equals("ARM64") ? 0x0100000c : 12;
+        if (arch.equals("x86")) return 7;
+        if (arch.equals("x86_64")) return 0x01000007;
+        return 0;
+    }
+    private static String fileTypeName(int t) {
+        switch(t) {
+            case 1: return "MH_OBJECT";
+            case 2: return "MH_EXECUTE";
+            case 6: return "MH_DYLIB";
+            case 8: return "MH_BUNDLE";
+            default: return "MH_FILETYPE_" + t;
+        }
+    }
+    private static String cpuNameFallback(int cpu) { return "CPU 0x" + Integer.toHexString(cpu); }
+    private static String readCStringAt(RandomAccessFile in, long p, long end) throws IOException {
+        return readCString(in,p,end);
     }
 
     private static void countCpu(int cpu, int subtype, Counts c) {
