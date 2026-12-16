@@ -79,14 +79,26 @@ public final class HfsxExtractor {
         final String name;
         final Fork dataFork;
         final int fileMode;
+        final long ownerId, groupId, special;
+        final int adminFlags, ownerFlags;
+        final String finderType, finderCreator;
         String relativePath;
         List<Extent> resolvedExtents;
-        FileEntry(long id, long parentId, String name, Fork dataFork, int fileMode) {
+        FileEntry(long id, long parentId, String name, Fork dataFork, int fileMode,
+                  long ownerId, long groupId, int adminFlags, int ownerFlags,
+                  long special, String finderType, String finderCreator) {
             this.id = id;
             this.parentId = parentId;
             this.name = name;
             this.dataFork = dataFork;
             this.fileMode = fileMode;
+            this.ownerId = ownerId;
+            this.groupId = groupId;
+            this.adminFlags = adminFlags;
+            this.ownerFlags = ownerFlags;
+            this.special = special;
+            this.finderType = finderType;
+            this.finderCreator = finderCreator;
         }
         boolean isSymlink() { return (fileMode & 0xF000) == 0xA000; }
     }
@@ -544,9 +556,18 @@ public final class HfsxExtractor {
                     long fileId = UdifInspector.u32(bytes, dataStart + 8);
                     if (fileId == 0)
                         throw new IOException("File record имеет CNID 0.");
+                    long ownerId = UdifInspector.u32(bytes, dataStart + 32);
+                    long groupId = UdifInspector.u32(bytes, dataStart + 36);
+                    int adminFlags = bytes[dataStart + 40] & 255;
+                    int ownerFlags = bytes[dataStart + 41] & 255;
                     int fileMode = UdifInspector.u16(bytes, dataStart + 42);
+                    long special = UdifInspector.u32(bytes, dataStart + 44);
+                    String finderType = fourCC(bytes, dataStart + 48);
+                    String finderCreator = fourCC(bytes, dataStart + 52);
                     Fork dataFork = parseFork(bytes, dataStart + 88);
-                    catalog.files.add(new FileEntry(fileId, parentId, name, dataFork, fileMode));
+                    catalog.files.add(new FileEntry(fileId, parentId, name, dataFork,
+                        fileMode, ownerId, groupId, adminFlags, ownerFlags, special,
+                        finderType, finderCreator));
                 } else if (recordType != 3 && recordType != 4) {
                     catalog.unknownRecords++;
                 }
