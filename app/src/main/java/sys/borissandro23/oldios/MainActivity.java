@@ -25,6 +25,7 @@ import java.io.BufferedOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
+import java.io.RandomAccessFile;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
@@ -304,6 +305,7 @@ public class MainActivity extends Activity {
         addText(actions, "Загрузка и распаковка", 16, WHITE, true);
         button(actions, "Скачать выбранную IPSW", v -> downloadSelected());
         button(actions, "Распаковать IPSW", v -> extractIpsw());
+        button(actions, "Проверить DMG внутри IPSW", v -> diagnoseDmgs());
         button(actions, "Расшифровать rootfs DMG", v -> decryptRootDmg());
         progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         progress.setMax(1000);
@@ -457,6 +459,86 @@ public class MainActivity extends Activity {
         });
     }
 
+
+    private void diagnoseDmgs() {
+        File root = new File(getFilesDir(), "firmware/extracted");
+        if (!root.isDirectory()) {
+            setStatus("Сначала распакуй IPSW.");
+            return;
+        }
+        worker.execute(() -> {
+            StringBuilder report = new StringBuilder("ДИАГНОСТИКА DMG\\n");
+            java.util.ArrayDeque<File> pending = new java.util.ArrayDeque<>();
+            pending.add(root);
+            int found = 0;
+            try {
+                while (!pending.isEmpty()) {
+                    File dir = pending.removeFirst();
+                    File[] children = dir.listFiles();
+                    if (children == null) continue;
+                    for (File file : children) {
+                        if (file.isDirectory()) {
+                            pending.addLast(file);
+                        } else if (file.getName().toLowerCase(java.util.Locale.US).endsWith(".dmg")) {
+                            if (++found > 40) throw new Exception("Найдено слишком много DMG; остановка после 40 файлов.");
+                            report.append(inspectDmgHeader(file)).append("\\n");
+                        }
+                    }
+                }
+                if (found == 0) report.append("DMG-файлы не найдены. Проверь, что IPSW распакована полностью.");
+                report.append("\\nВсего DMG: ").append(found);
+                setStatus(report.toString());
+            } catch (Exception e) {
+                setStatus("Ошибка диагностики DMG: " + e.getMessage() + "\\n" + report);
+            }
+        });
+    }
+
+    private String inspectDmgHeader(File file) throws Exception {
+        try (RandomAccessFile in = new RandomAccessFile(file, "r")) {
+            long length = in.length();
+            byte[] head = new byte[(int)Math.min(8, length)];
+            in.seek(0);
+            in.readFully(head);
+            int tailLength = (int)Math.min(4096, length);
+            byte[] tail = new byte[tailLength];
+            in.seek(length - tailLength);
+            in.readFully(tail);
+            String first = hexBytes(head);
+            String last = hexBytes(java.util.Arrays.copyOfRange(tail, Math.max(0, tail.length - 8), tail.length));
+            boolean footer = containsAscii(tail, "cdsaencr");
+            boolean udif = tail.length >= 512 &&
+                tail[tail.length - 512] == 'k' && tail[tail.length - 511] == 'o' &&
+                tail[tail.length - 510] == 'l' && tail[tail.length - 509] == 'y';
+            boolean hfs = false;
+            if (length >= 1026) {
+                in.seek(1024);
+                int a = in.read(), b = in.read();
+                hfs = a == 'H' && (b == '+' || b == 'X');
+            }
+            return file.getName() + " | " + formatBytes(length) +
+                " | head=" + first + " | tail=" + last +
+                " | cdsaencr=" + (footer ? "есть" : "нет") +
+                " | koly=" + (udif ? "есть" : "нет") +
+                " | HFS-заголовок=" + (hfs ? "есть" : "нет");
+        }
+    }
+
+    private boolean containsAscii(byte[] data, String value) {
+        byte[] needle = value.getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+        outer: for (int i = 0; i <= data.length - needle.length; i++) {
+            for (int j = 0; j < needle.length; j++)
+                if (data[i + j] != needle[j]) continue outer;
+            return true;
+        }
+        return false;
+    }
+
+    private String hexBytes(byte[] data) {
+        StringBuilder out = new StringBuilder();
+        for (byte b : data) out.append(String.format(java.util.Locale.US, "%02x", b & 255));
+        return out.toString();
+    }
 
     private void decryptRootDmg() {
         String device = deviceField == null ? "" : deviceField.getText().toString().trim();
