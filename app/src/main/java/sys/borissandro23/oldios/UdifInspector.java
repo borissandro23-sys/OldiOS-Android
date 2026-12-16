@@ -372,6 +372,197 @@ public final class UdifInspector {
         }
     }
 
+
+    /** Validates the HFSX Catalog file fork and its B-tree header node. */
+    public static String inspectCatalogBtree(File file) throws Exception {
+        if (file == null || !file.isFile()) throw new Exception("Расшифрованный DMG не найден.");
+        try (RandomAccessFile in = new RandomAccessFile(file, "r")) {
+            long length = file.length();
+            if (length < KOLY_SIZE) throw new Exception("Файл короче UDIF trailer.");
+            in.seek(length - KOLY_SIZE);
+            byte[] trailer = new byte[512];
+            in.readFully(trailer);
+            if (!ascii(trailer, 0, "koly")) throw new Exception("Сигнатура koly отсутствует.");
+            long dataForkLength = u64(trailer, 32);
+            long xmlOffset = u64(trailer, 216);
+            long xmlLength = u64(trailer, 224);
+            long totalSectors = u64(trailer, 492);
+            if (xmlLength <= 0 || xmlLength > XML_LIMIT ||
+                !range(xmlOffset, xmlLength, length - KOLY_SIZE))
+                throw new Exception("Некорректный диапазон XML plist.");
+            byte[] xml = new byte[(int) xmlLength];
+            in.seek(xmlOffset);
+            in.readFully(xml);
+            Partition volume = null;
+            for (Partition p : parsePartitions(xml, dataForkLength, totalSectors)) {
+                if (p.name != null && p.name.toLowerCase(java.util.Locale.US).contains("apple_hfsx")) {
+                    volume = p; break;
+                }
+            }
+            if (volume == null) throw new Exception("Раздел Apple_HFSX не найден.");
+            if (!volume.valid) throw new Exception("BLKX повреждён: " + volume.error);
+
+            byte[] vh = readVolumeRange(in, volume, dataForkLength, 1024, 512);
+            String magic = new String(vh, 0, 2, StandardCharsets.US_ASCII);
+            if (!"HX".equals(magic) && !"H+".equals(magic))
+                throw new Exception("Сигнатура тома не HFSX/HFS+: " + magic);
+            long blockSize = u32(vh, 40);
+            long totalBlocks = u32(vh, 44);
+            if (blockSize < 512 || blockSize > 1024 * 1024 ||
+                totalBlocks == 0 || blockSize > Long.MAX_VALUE / totalBlocks)
+                throw new Exception("Параметры allocation-блоков тома некорректны.");
+
+            // HFS+ Volume Header: CatalogFile fork data starts at byte 272.
+            int forkOff = 272;
+            long logicalSize = u64(vh, forkOff);
+            long forkTotalBlocks = u32(vh, forkOff + 8);
+            if (logicalSize < 512 || logicalSize > 64L * 1024 * 1024)
+                throw new Exception("Размер Catalog fork вне поддерживаемого диапазона: " + logicalSize);
+            if (forkTotalBlocks == 0)
+                throw new Exception("Catalog fork не содержит allocation-блоков.");
+
+            List<long[]> extents = new ArrayList<>();
+            long coveredBlocks = 0;
+            for (int i = 0; i < 8; i++) {
+                long start = u32(vh, forkOff + 16 + i * 8);
+                long count = u32(vh, forkOff + 20 + i * 8);
+                if (start == 0 && count == 0) continue;
+                if (start == 0 || count == 0 || start > totalBlocks || count > totalBlocks - start)
+                    throw new Exception("Catalog fork содержит некорректный extent №" + (i + 1));
+                extents.add(new long[]{start, count});
+                coveredBlocks += count;
+            }
+            long requiredBlocks = (logicalSize + blockSize - 1) / blockSize;
+            if (coveredBlocks < requiredBlocks)
+                throw new Exception("Первые extents Catalog fork покрывают " + coveredBlocks +
+                    " из " + requiredBlocks + " нужных блоков. Нужна поддержка Catalog Extents Overflow.");
+
+            byte[] catalog = new byte[(int) logicalSize];
+            long logicalOffset = 0;
+            for (long[] extent : extents) {
+                if (logicalOffset >= logicalSize) break;
+                long bytes = extent[1] * blockSize;
+                int count = (int) Math.min(bytes, logicalSize - logicalOffset);
+                byte[] part = readVolumeRange(in, volume, dataForkLength,
+                    extent[0] * blockSize, count);
+                System.arraycopy(part, 0, catalog, (int) logicalOffset, count);
+                logicalOffset += count;
+            }
+            if (logicalOffset < logicalSize)
+                throw new Exception("Не удалось прочитать весь Catalog fork.");
+
+            if (catalog.length < 512 || catalog[8] != 1)
+                throw new Exception("Первый узел Catalog B-tree не является header node.");
+            int treeDepth = u16(catalog, 14);
+            long rootNode = u32(catalog, 16);
+            long leafRecords = u32(catalog, 20);
+            long firstLeaf = u32(catalog, 24);
+            long lastLeaf = u32(catalog, 28);
+            int nodeSize = u16(catalog, 32);
+            int maxKeyLength = u16(catalog, 34);
+            long totalNodes = u32(catalog, 36);
+            long freeNodes = u32(catalog, 40);
+            int headerRecords = u16(catalog, 10);
+            if (nodeSize < 512 || (nodeSize & 1) != 0 || nodeSize > catalog.length)
+                throw new Exception("Размер узла B-tree некорректен: " + nodeSize);
+            if (totalNodes == 0 || totalNodes > catalog.length / nodeSize ||
+                rootNode >= totalNodes || firstLeaf >= totalNodes || lastLeaf >= totalNodes ||
+                freeNodes > totalNodes || (treeDepth == 0 && rootNode != 0) ||
+                (treeDepth > 0 && rootNode == 0))
+                throw new Exception("Геометрия Catalog B-tree содержит недопустимые значения.");
+
+            StringBuilder report = new StringBuilder("ПРОВЕРКА CATALOG B-TREE\n");
+            report.append("Раздел: ").append(volume.name).append('\n')
+                .append("Сигнатура тома: ").append(magic).append('\n')
+                .append("Catalog fork: ").append(logicalSize).append(" байт\n")
+                .append("Allocation-блоков Catalog fork: ").append(forkTotalBlocks).append('\n')
+                .append("Extents из заголовка: ").append(extents.size()).append('\n')
+                .append("Покрытие extents: ").append(coveredBlocks).append(" / ")
+                .append(requiredBlocks).append(" блоков\n")
+                .append("Тип узла 0: header node (OK)\n")
+                .append("Записей в header node: ").append(headerRecords).append('\n')
+                .append("Глубина дерева: ").append(treeDepth).append('\n')
+                .append("Корневой узел: ").append(rootNode).append('\n')
+                .append("Первый leaf: ").append(firstLeaf).append('\n')
+                .append("Последний leaf: ").append(lastLeaf).append('\n')
+                .append("Размер узла: ").append(nodeSize).append(" байт\n")
+                .append("Максимальная длина ключа: ").append(maxKeyLength).append('\n')
+                .append("Всего узлов: ").append(totalNodes).append('\n')
+                .append("Свободных узлов: ").append(freeNodes).append('\n')
+                .append("Записей в листьях (header): ").append(leafRecords).append('\n')
+                .append("Проверка Catalog B-tree: OK");
+            return report.toString();
+        }
+    }
+
+    /** Reads a byte range from the logical HFSX volume, decoding its BLKX run. */
+    private static byte[] readVolumeRange(RandomAccessFile in, Partition volume,
+                                          long dataForkLength, long offset, int length) throws Exception {
+        if (offset < 0 || length < 0 ||
+            offset > volume.sectorCount * 512L ||
+            length > volume.sectorCount * 512L - offset)
+            throw new Exception("Запрошенный диапазон выходит за границы HFSX.");
+        byte[] result = new byte[length];
+        long position = offset;
+        int written = 0;
+        while (written < length) {
+            long sector = position / 512L;
+            int withinSector = (int) (position % 512L);
+            Run selected = null;
+            for (Run run : volume.runs) {
+                if (sector >= run.sectorStart && sector < run.sectorStart + run.sectors) {
+                    selected = run; break;
+                }
+            }
+            if (selected == null) throw new Exception("Для сектора " + sector + " нет BLKX run.");
+            long runBytes = selected.sectors * 512L;
+            long runByteOffset = (sector - selected.sectorStart) * 512L + withinSector;
+            int amount = (int) Math.min(length - written, runBytes - runByteOffset);
+            if (amount <= 0) throw new Exception("Пустой диапазон BLKX run.");
+            if (selected.type == 0 || selected.type == 2) {
+                // Sparse sectors are already zero-filled in result.
+            } else if (selected.type == 1) {
+                long absolute = volume.dataStart + selected.compressedOffset + runByteOffset;
+                if (!range(absolute, amount, dataForkLength))
+                    throw new Exception("RAW run выходит за границы data fork.");
+                in.seek(absolute);
+                in.readFully(result, written, amount);
+            } else if (selected.type == 0x80000005L) {
+                if (selected.compressedLength > 32L * 1024 * 1024 ||
+                    runBytes > 32L * 1024 * 1024)
+                    throw new Exception("ZLIB run превышает лимит 32 МБ.");
+                byte[] compressed = new byte[(int) selected.compressedLength];
+                long absolute = volume.dataStart + selected.compressedOffset;
+                if (!range(absolute, compressed.length, dataForkLength))
+                    throw new Exception("Сжатый run выходит за границы data fork.");
+                in.seek(absolute);
+                in.readFully(compressed);
+                int expected = (int) runBytes;
+                byte[] expanded;
+                try (InflaterInputStream inflater = new InflaterInputStream(new ByteArrayInputStream(compressed));
+                     ByteArrayOutputStream out = new ByteArrayOutputStream(expected)) {
+                    byte[] buffer = new byte[8192];
+                    int n, total = 0;
+                    while ((n = inflater.read(buffer)) != -1) {
+                        total += n;
+                        if (total > expected) throw new Exception("ZLIB распаковал больше ожидаемого размера.");
+                        out.write(buffer, 0, n);
+                    }
+                    if (total != expected) throw new Exception("ZLIB размер не совпал: " + total + " вместо " + expected);
+                    expanded = out.toByteArray();
+                }
+                System.arraycopy(expanded, (int) runByteOffset, result, written, amount);
+            } else {
+                throw new Exception("Для Catalog fork встретился неподдерживаемый BLKX run " +
+                    String.format(java.util.Locale.US, "0x%08X", selected.type) +
+                    ". Пока поддерживаются RAW, ZERO и ZLIB.");
+            }
+            position += amount;
+            written += amount;
+        }
+        return result;
+    }
+
     private static int u16(byte[] b, int p) {
         return ((b[p] & 255) << 8) | (b[p + 1] & 255);
     }
