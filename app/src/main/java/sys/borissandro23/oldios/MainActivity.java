@@ -194,11 +194,15 @@ public class MainActivity extends Activity {
             LinearLayout c = card(page);
             addText(c, "Системная диагностика", 18, WHITE, true);
             addText(c, "Считаем архитектуру ARM, ABI, версию Linux, память, OpenGL ES и свободное место.", 14, MUTED, false);
-            status = text("Нажми «Проверить устройство», чтобы собрать данные.", 13, MUTED, false);
+            status = text("Автоматически проверяю ядро, CPU, Vulkan и RAM…", 13, MUTED, false);
             c.addView(status);
-            button(c, "Проверить устройство", v -> runHardwareChecks());
-            addText(page, "Проверка показывает возможности Android. Она ещё не подтверждает совместимость ядра Linux с Darwin/XNU.", 13, MUTED, false);
+            hardwareStatusRows = new LinearLayout(this);
+            hardwareStatusRows.setOrientation(LinearLayout.VERTICAL);
+            c.addView(hardwareStatusRows);
+            hardwareCopyButton = button(c, "Скопировать отчёт", v -> copyHardwareReport());
+            hardwareCopyButton.setEnabled(!lastHardwareReport.isEmpty());
             addWizardNavigation(1);
+            runHardwareChecks();
         } else if (wizardStep == 2) {
             screen = "firmware";
             base("Загрузка и подготовка iOS", "03 / 04 · IPSW → RootFS → проверки");
@@ -258,57 +262,106 @@ public class MainActivity extends Activity {
         runHardwareChecks();
     }
 
+    private LinearLayout hardwareStatusRows;
+    private Button hardwareCopyButton;
+    private String lastHardwareReport = "";
+
     private void runHardwareChecks() {
-        if (status != null) status.setText("Собираю системные данные…");
+        if (status != null) status.setText("Проверяю 4 компонента…");
+        if (hardwareStatusRows != null) hardwareStatusRows.removeAllViews();
+        if (hardwareCopyButton != null) hardwareCopyButton.setEnabled(false);
         worker.execute(() -> {
-            StringBuilder report = new StringBuilder();
+            String kernelStatus = "!", cpuStatus = "!", vulkanStatus = "!", ramStatus = "!";
+            StringBuilder report = new StringBuilder("ДИАГНОСТИКА СОВМЕСТИМОСТИ\\n");
             try {
                 android.system.StructUtsname uts = android.system.Os.uname();
                 ActivityManager am = (ActivityManager) getSystemService(ACTIVITY_SERVICE);
                 ActivityManager.MemoryInfo mem = new ActivityManager.MemoryInfo();
                 am.getMemoryInfo(mem);
-                StatFs fs = new StatFs(getFilesDir().getAbsolutePath());
-                long free = fs.getAvailableBytes();
-                String[] abis = Build.SUPPORTED_ABIS == null ? new String[0] : Build.SUPPORTED_ABIS;
+                String cpu = readSmallFile("/proc/cpuinfo", 12000);
+                String features = "";
+                for (String line : cpu.split("\\n")) {
+                    String lower = line.toLowerCase(java.util.Locale.US);
+                    if (lower.startsWith("features") || lower.startsWith("flags")) {
+                        features = lower;
+                        break;
+                    }
+                }
                 boolean arm64 = false;
-                for (String abi : abis) if ("arm64-v8a".equals(abi)) arm64 = true;
-                int ramGb = (int) Math.round(mem.totalMem / 1073741824.0);
-                int gl = am.getDeviceConfigurationInfo().reqGlEsVersion;
-                String cpu = readSmallFile("/proc/cpuinfo", 5000);
+                for (String abi : Build.SUPPORTED_ABIS) if ("arm64-v8a".equals(abi)) arm64 = true;
+                boolean neon = features.contains(" asimd") || features.contains(" neon") ||
+                    features.endsWith("asimd") || features.endsWith("neon");
+                String kernel = uts.release == null ? "" : uts.release;
+                boolean kernelReadable = !kernel.isEmpty() && uts.machine != null && !uts.machine.isEmpty();
+                kernelStatus = kernelReadable ? "!" : "✕";
+                cpuStatus = (arm64 && neon) ? "✓" : (arm64 || neon ? "!" : "✕");
 
-                report.append("УСТРОЙСТВО\n")
-                    .append(Build.MANUFACTURER).append(" ").append(Build.MODEL).append("\n")
-                    .append("Android ").append(Build.VERSION.RELEASE).append(" · API ").append(Build.VERSION.SDK_INT).append("\n\n")
-                    .append("ПРОЦЕССОР И ABI\n")
-                    .append("Архитектура ядра: ").append(uts.machine).append("\n")
-                    .append("ABI: ").append(join(abis)).append("\n")
-                    .append("64-битный ARM ABI: ").append(arm64 ? "доступен" : "не обнаружен").append("\n");
-                if (!cpu.isEmpty()) report.append(cpu).append("\n");
-                report.append("\nLINUX\n")
-                    .append("Ядро: ").append(uts.release).append("\n")
-                    .append("Сборка: ").append(uts.version).append("\n")
-                    .append("Имя хоста: ").append(uts.nodename).append("\n")
-                    .append("\nПАМЯТЬ\n")
-                    .append("Физическая RAM по Android: ").append(formatBytes(mem.totalMem)).append("\n")
-                    .append("Свободно сейчас: ").append(formatBytes(mem.availMem)).append("\n")
-                    .append("\nГРАФИКА\n")
-                    .append(String.format(java.util.Locale.US, "OpenGL ES: %d.%d", (gl >> 16), (gl & 0xffff))).append("\n")
-                    .append("\nХРАНИЛИЩЕ\n")
-                    .append("Свободно в разделе приложения: ").append(formatBytes(free)).append("\n")
-                    .append("Всего: ").append(formatBytes(fs.getTotalBytes())).append("\n\n")
-                    .append("РЕЗУЛЬТАТ\n")
-                    .append(arm64 ? "✓ ARM64 ABI найден.\n" : "⚠ ARM64 ABI не найден.\n")
-                    .append(ramGb >= 8 ? "✓ Объём RAM соответствует рекомендуемым 8 ГБ и выше.\n" :
-                        ramGb >= 6 ? "⚠ RAM меньше рекомендуемых 8 ГБ.\n" : "⚠ RAM меньше 6 ГБ.\n")
-                    .append(free >= 2L * 1024 * 1024 * 1024 ? "✓ Есть не менее 2 ГБ свободного места.\n" :
-                        "⚠ Свободного места меньше 2 ГБ.\n")
-                    .append("\nВерсия ядра и ABI показаны для диагностики. Эта проверка пока не подтверждает запуск iOS: для этого нужен совместимый ARMv7/Darwin runtime.");
+                android.content.pm.PackageManager pm = getPackageManager();
+                boolean hasVulkan = pm.hasSystemFeature("android.hardware.vulkan.level") ||
+                    pm.hasSystemFeature("android.hardware.vulkan.version");
+                String vkLevel = "не объявлен";
+                String vkVersion = "не объявлена";
+                try {
+                    android.content.pm.FeatureInfo[] featuresInfo = pm.getSystemAvailableFeatures();
+                    for (android.content.pm.FeatureInfo fi : featuresInfo) {
+                        if ("android.hardware.vulkan.level".equals(fi.name)) vkLevel = String.valueOf(fi.version);
+                        if ("android.hardware.vulkan.version".equals(fi.name))
+                            vkVersion = String.format(java.util.Locale.US, "%d.%d",
+                                (fi.version >>> 22) & 0x7F, (fi.version >>> 12) & 0x3FF);
+                    }
+                } catch (Exception ignored) {}
+                vulkanStatus = hasVulkan ? "!" : "✕";
+                ramStatus = mem.totalMem >= 6L * 1024 * 1024 * 1024 ? "✓" :
+                    mem.totalMem >= 4L * 1024 * 1024 * 1024 ? "!" : "✕";
+
+                report.append("Linux Kernel: ").append(kernelStatus).append("\\n")
+                    .append("Версия: ").append(kernel).append("\\n")
+                    .append("Архитектура: ").append(uts.machine).append("\\n")
+                    .append("Минимальная версия ядра для runtime пока не зафиксирована; требуется сверка с выбранной реализацией.\\n\\n")
+                    .append("CPU Instructions: ").append(cpuStatus).append("\\n")
+                    .append("ABI: ").append(join(Build.SUPPORTED_ABIS)).append("\\n")
+                    .append("NEON/ASIMD: ").append(neon ? "доступен" : "не подтверждён").append("\\n")
+                    .append("Проверка остальных расширений зависит от /proc/cpuinfo.\\n\\n")
+                    .append("Vulkan Driver: ").append(vulkanStatus).append("\\n")
+                    .append("Vulkan feature: ").append(hasVulkan ? "объявлен Android" : "не объявлен").append("\\n")
+                    .append("API version: ").append(vkVersion).append("; level: ").append(vkLevel).append("\\n")
+                    .append("Точный номер драйвера и его расширения требуют нативного Vulkan-запроса.\\n\\n")
+                    .append("RAM: ").append(ramStatus).append("\\n")
+                    .append("Всего по Android: ").append(formatBytes(mem.totalMem)).append("\\n")
+                    .append("Доступно сейчас: ").append(formatBytes(mem.availMem)).append("\\n")
+                    .append("Пороги RAM: OK от 6 GiB, WARNING от 4 GiB; это предварительные пороги приложения, не подтверждение совместимости runtime.");
             } catch (Exception e) {
-                report.append("Ошибка чтения системной информации: ").append(e.getMessage());
+                report.append("Ошибка чтения данных: ").append(e.getMessage());
+                kernelStatus = cpuStatus = vulkanStatus = ramStatus = "!";
             }
             String result = report.toString();
-            runOnUiThread(() -> { if (status != null) status.setText(result); });
+            String[] labels = {"Linux Kernel", "CPU Instructions", "Vulkan Driver", "RAM"};
+            String[] values = {kernelStatus, cpuStatus, vulkanStatus, ramStatus};
+            runOnUiThread(() -> {
+                if (hardwareStatusRows != null) {
+                    hardwareStatusRows.removeAllViews();
+                    for (int i = 0; i < labels.length; i++) {
+                        TextView line = text(labels[i] + "     " + values[i], 16, 
+                            "✓".equals(values[i]) ? 0xFF35C759 : "✕".equals(values[i]) ? 0xFFFF453A : 0xFFFF9F0A, true);
+                        hardwareStatusRows.addView(line);
+                        View divider = new View(this);
+                        divider.setBackgroundColor(0x33444444);
+                        hardwareStatusRows.addView(divider, new LinearLayout.LayoutParams(-1, dp(1)));
+                    }
+                }
+                if (status != null) status.setText("Проверка завершена. Подробности доступны в отчёте.");
+                lastHardwareReport = result;
+                if (hardwareCopyButton != null) hardwareCopyButton.setEnabled(true);
+            });
         });
+    }
+
+    private void copyHardwareReport() {
+        if (lastHardwareReport.isEmpty()) return;
+        android.content.ClipboardManager clipboard =
+            (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+        clipboard.setPrimaryClip(android.content.ClipData.newPlainText("OldiOS compatibility report", lastHardwareReport));
+        android.widget.Toast.makeText(this, "Отчёт совместимости скопирован", android.widget.Toast.LENGTH_SHORT).show();
     }
 
     private String readSmallFile(String path, int limit) {
