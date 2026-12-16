@@ -10,7 +10,7 @@ import javax.crypto.spec.SecretKeySpec;
 
 /**
  * Read-only VFDecrypt-compatible decoder for legacy encrypted iOS rootfs DMGs.
- * The caller supplies the 40-byte VFDecrypt material: AES-128 key (16 bytes)
+ * The caller supplies the 36-byte VFDecrypt material: AES-128 key (16 bytes)
  * followed by HMAC-SHA1 key (20 bytes).
  */
 public final class DmgDecryptor {
@@ -50,7 +50,6 @@ public final class DmgDecryptor {
                 }
             }
         }
-        long inputLength = input.length();
         if (inputLength <= V1_FOOTER_SIZE) {
             throw new GeneralSecurityException("DMG is too small to contain a v1 encrypted image.");
         }
