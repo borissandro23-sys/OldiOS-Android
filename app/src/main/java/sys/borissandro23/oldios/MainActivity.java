@@ -39,6 +39,7 @@ public class MainActivity extends Activity {
     private static final int PICK_MACHO_REQUEST = 6201;
     private static final int PICK_DYLIB_REQUEST = 6202;
     private static final int PICK_IPSW_REQUEST = 6203;
+    private static final int PICK_IPSW_REQUEST = 6203;
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private LinearLayout page;
     private TextView status;
@@ -203,6 +204,7 @@ public class MainActivity extends Activity {
             deviceField.setHint("Например, iPhone4,1");
             choose.addView(deviceField);
             button(choose, "Найти iOS 6.1.3", v -> findFirmwares());
+            button(choose, "Импортировать IPSW с устройства", v -> confirmImportIpsw());
 
             LinearLayout actions = card(page);
             addText(actions, "Подготовка системы", 16, WHITE, true);
@@ -862,6 +864,10 @@ public class MainActivity extends Activity {
     @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
         if (resultCode != RESULT_OK || data == null) return;
+        if (requestCode == PICK_IPSW_REQUEST) {
+            if (data.getData() != null) importIpsw(data.getData());
+            return;
+        }
         if (requestCode == PICK_IPSW_REQUEST) {
             if (data.getData() != null) importIpsw(data.getData());
             return;
