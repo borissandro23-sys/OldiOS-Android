@@ -17,6 +17,15 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Calculate version
+        id: version
+        shell: bash
+        run: |
+          PATCH=$((GITHUB_RUN_NUMBER - 83))
+          if [ "$PATCH" -lt 0 ]; then PATCH=0; fi
+          echo "name=0.2.$PATCH" >> "$GITHUB_OUTPUT"
+          echo "tag=v0.2.$PATCH" >> "$GITHUB_OUTPUT"
+
       - name: Verify native build tools
         run: |
           cmake --version
@@ -76,7 +85,7 @@ jobs:
           gradle-version: '8.9'
 
       - name: Build Android APK
-        run: gradle --no-daemon assembleDebug -PappVersionCode=${{ github.run_number }} -PappVersionName=0.2.${{ github.run_number }}
+        run: gradle --no-daemon assembleDebug -PappVersionCode=${{ github.run_number }} -PappVersionName=${{ steps.version.outputs.name }}
 
       - name: Upload Android APK artifact
         uses: actions/upload-artifact@v4
@@ -87,21 +96,21 @@ jobs:
 
       - name: Prepare release APK
         if: github.event_name != 'pull_request'
-        run: cp app/build/outputs/apk/debug/app-debug.apk "OldiOS-Android-v0.2.${{ github.run_number }}.apk"
+        run: cp app/build/outputs/apk/debug/app-debug.apk "OldiOS-Android-${{ steps.version.outputs.tag }}.apk"
 
       - name: Publish GitHub Release
         if: github.event_name != 'pull_request'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v0.2.${{ github.run_number }}
-          name: OldiOS-Android v0.2.${{ github.run_number }} (Pre-release)
+          tag_name: ${{ steps.version.outputs.tag }}
+          name: OldiOS-Android ${{ steps.version.outputs.tag }} (Pre-release)
           body: |
             Тестовая предварительная сборка OldiOS-Android из commit ${{ github.sha }}.
 
             Это Pre-release: возможны ошибки и неполная функциональность.
 
             APK подписан тестовым debug-ключом Android и предназначен для установки и проверки.
-          files: OldiOS-Android-v0.2.${{ github.run_number }}.apk
+          files: OldiOS-Android-${{ steps.version.outputs.tag }}.apk
           prerelease: true
           make_latest: false
           generate_release_notes: true
