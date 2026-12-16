@@ -55,6 +55,9 @@ public class MainActivity extends Activity {
     private volatile boolean fullDiagnosticsRunning = false;
     private volatile boolean cancelFullDiagnostics = false;
     private volatile String fullDiagnosticReport = "";
+    private volatile boolean hfsxExtractionRunning = false;
+    private volatile boolean cancelHfsxExtraction = false;
+    private volatile String lastHfsxExtractionReport = "";
 
     private final int BG = 0xFF10141D;
     private final int CARD = 0xFF1C2431;
@@ -227,6 +230,9 @@ public class MainActivity extends Activity {
             button(actions, "Запустить полную диагностику", v -> runFullDiagnostics());
             button(actions, "Остановить диагностику", v -> requestStopFullDiagnostics());
             button(actions, "Скопировать полный отчёт", v -> copyFullDiagnosticReport());
+            button(actions, "Извлечь HFSX (файлы и папки)", v -> extractHfsxRootDmg());
+            button(actions, "Остановить извлечение", v -> requestStopHfsxExtraction());
+            button(actions, "Скопировать отчёт извлечения", v -> copyHfsxExtractionReport());
             progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
             progress.setMax(1000);
             actions.addView(progress, new LinearLayout.LayoutParams(-1, dp(8)));
@@ -903,6 +909,80 @@ public class MainActivity extends Activity {
             (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
         clipboard.setPrimaryClip(android.content.ClipData.newPlainText("OldiOS-Android full diagnostic", report));
         android.widget.Toast.makeText(this, "Полный отчёт скопирован", android.widget.Toast.LENGTH_SHORT).show();
+    }
+
+    private void extractHfsxRootDmg() {
+        if (hfsxExtractionRunning) {
+            setStatus("Извлечение HFSX уже выполняется.");
+            return;
+        }
+        File image = new File(getFilesDir(), "firmware/extracted/048-2613-005.decrypted.dmg");
+        if (!image.isFile()) {
+            setStatus("Сначала расшифруй 048-2613-005.dmg и запусти полную диагностику.");
+            return;
+        }
+        File destination = new File(getFilesDir(), "firmware/rootfs-extracted");
+        hfsxExtractionRunning = true;
+        cancelHfsxExtraction = false;
+        lastHfsxExtractionReport = "";
+        if (progress != null) progress.setProgress(0);
+        setStatus("Проверяю Catalog, extents и свободное место перед извлечением…");
+        worker.execute(() -> {
+            final long[] lastUiBytes = {0};
+            try {
+                String report = HfsxExtractor.extract(image, destination,
+                    (completed, total, written, totalBytes, currentPath) -> {
+                        if (cancelHfsxExtraction) return false;
+                        boolean update = completed == 0 || completed >= total ||
+                            written >= totalBytes || written - lastUiBytes[0] >= 4L * 1024 * 1024;
+                        if (update) {
+                            lastUiBytes[0] = written;
+                            final String message = "Извлечение HFSX: " + completed + " / " + total +
+                                " файлов\n" + formatBytes(written) + " / " + formatBytes(totalBytes) +
+                                "\n" + currentPath;
+                            final int pct = totalBytes <= 0 ? (completed >= total ? 1000 : 0) :
+                                (int) Math.min(1000.0, written * 1000.0 / totalBytes);
+                            runOnUiThread(() -> {
+                                if (progress != null) progress.setProgress(pct);
+                                if (status != null) status.setText(message);
+                            });
+                        }
+                        return !cancelHfsxExtraction;
+                    });
+                lastHfsxExtractionReport = report;
+                setStatus(report);
+            } catch (Exception e) {
+                String prefix = cancelHfsxExtraction ? "ИЗВЛЕЧЕНИЕ ОСТАНОВЛЕНО" :
+                    "ОШИБКА ИЗВЛЕЧЕНИЯ HFSX";
+                lastHfsxExtractionReport = prefix + "\\n" + e.getMessage() +
+                    "\\nВременный каталог удалён; предыдущий готовый результат сохранён.";
+                setStatus(lastHfsxExtractionReport);
+            } finally {
+                hfsxExtractionRunning = false;
+                cancelHfsxExtraction = false;
+            }
+        });
+    }
+
+    private void requestStopHfsxExtraction() {
+        if (!hfsxExtractionRunning) {
+            setStatus("Извлечение HFSX сейчас не выполняется.");
+            return;
+        }
+        cancelHfsxExtraction = true;
+        setStatus("Запрошена остановка. Текущий блок записи завершится, затем временный каталог будет удалён.");
+    }
+
+    private void copyHfsxExtractionReport() {
+        if (lastHfsxExtractionReport == null || lastHfsxExtractionReport.isEmpty()) {
+            android.widget.Toast.makeText(this, "Отчёт извлечения пока пуст", android.widget.Toast.LENGTH_SHORT).show();
+            return;
+        }
+        android.content.ClipboardManager clipboard =
+            (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+        clipboard.setPrimaryClip(android.content.ClipData.newPlainText(
+            "OldiOS-Android HFSX extraction", lastHfsxExtractionReport));
+        android.widget.Toast.makeText(this, "Отчёт извлечения скопирован", android.widget.Toast.LENGTH_SHORT).show();
     }
 
     private void inspectDecryptedRootDmg() {
