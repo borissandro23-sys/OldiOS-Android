@@ -170,8 +170,9 @@ public final class UdifInspector {
 
         p.firstSector = u64(data, 8);
         p.sectorCount = u64(data, 16);
+        long dataStart = u64(data, 24);
         long count = u32(data, 200);
-        if (p.firstSector < 0 || p.sectorCount < 0 ||
+        if (p.firstSector < 0 || p.sectorCount < 0 || dataStart < 0 ||
             p.firstSector > totalSectors || p.sectorCount > totalSectors - p.firstSector) {
             p.error = "диапазон раздела выходит за виртуальный диск";
             return p;
@@ -195,17 +196,21 @@ public final class UdifInspector {
                 p.error = "переполнение диапазона в run-записи " + i;
                 return p;
             }
-            if (sectorStart < p.firstSector ||
-                sectorStart + sectors > p.firstSector + p.sectorCount) {
+            if (type == 0xFFFFFFFFL) break;
+            if (type == 0x7FFFFFFEL) continue;
+            if (sectorStart > p.sectorCount || sectors > p.sectorCount - sectorStart) {
                 p.error = "run-запись " + i + " выходит за границы раздела";
                 return p;
             }
-            if (type != 0 && !range(compressedOffset, compressedLength, dataForkLength)) {
-                p.error = "данные run-записи " + i + " выходят за границы data fork";
-                return p;
+            if (type != 0 && type != 2) {
+                if (dataStart > Long.MAX_VALUE - compressedOffset ||
+                    !range(dataStart + compressedOffset, compressedLength, dataForkLength)) {
+                    p.error = "данные run-записи " + i + " выходят за границы data fork";
+                    return p;
+                }
             }
 
-            if (type == 0) p.zeroRuns++;
+            if (type == 0 || type == 2) p.zeroRuns++;
             else if (type == 1) p.rawRuns++;
             else p.compressedRuns++;
         }
