@@ -495,6 +495,196 @@ public final class UdifInspector {
         }
     }
 
+
+    /** Walks the Catalog B-tree leaf chain and validates node links and record tables. */
+    public static String inspectCatalogLeaves(File file) throws Exception {
+        if (file == null || !file.isFile()) throw new Exception("Расшифрованный DMG не найден.");
+        try (RandomAccessFile in = new RandomAccessFile(file, "r")) {
+            long length = file.length();
+            if (length < KOLY_SIZE) throw new Exception("Файл короче UDIF trailer.");
+            in.seek(length - KOLY_SIZE);
+            byte[] trailer = new byte[512];
+            in.readFully(trailer);
+            if (!ascii(trailer, 0, "koly")) throw new Exception("Сигнатура koly отсутствует.");
+            long dataForkLength = u64(trailer, 32);
+            long xmlOffset = u64(trailer, 216);
+            long xmlLength = u64(trailer, 224);
+            long totalSectors = u64(trailer, 492);
+            if (xmlLength <= 0 || xmlLength > XML_LIMIT ||
+                !range(xmlOffset, xmlLength, length - KOLY_SIZE))
+                throw new Exception("Некорректный диапазон XML plist.");
+            byte[] xml = new byte[(int) xmlLength];
+            in.seek(xmlOffset);
+            in.readFully(xml);
+
+            Partition volume = null;
+            for (Partition p : parsePartitions(xml, dataForkLength, totalSectors)) {
+                if (p.name != null && p.name.toLowerCase(java.util.Locale.US).contains("apple_hfsx")) {
+                    volume = p; break;
+                }
+            }
+            if (volume == null) throw new Exception("Раздел Apple_HFSX не найден.");
+            if (!volume.valid) throw new Exception("BLKX повреждён: " + volume.error);
+
+            byte[] vh = readVolumeRange(in, volume, dataForkLength, 1024, 512);
+            String magic = new String(vh, 0, 2, StandardCharsets.US_ASCII);
+            if (!"HX".equals(magic) && !"H+".equals(magic))
+                throw new Exception("Сигнатура тома не HFSX/HFS+: " + magic);
+            long allocationBlockSize = u32(vh, 40);
+            long totalAllocationBlocks = u32(vh, 44);
+            int forkOff = 272;
+            long logicalSize = u64(vh, forkOff);
+            long forkBlocks = u32(vh, forkOff + 8);
+            if (allocationBlockSize < 512 || allocationBlockSize > 1024 * 1024 ||
+                totalAllocationBlocks == 0 || logicalSize < 512 ||
+                logicalSize > 64L * 1024 * 1024 || forkBlocks == 0)
+                throw new Exception("Параметры Catalog fork или тома некорректны.");
+
+            List<long[]> extents = new ArrayList<>();
+            long coveredBlocks = 0;
+            for (int i = 0; i < 8; i++) {
+                long start = u32(vh, forkOff + 16 + i * 8);
+                long count = u32(vh, forkOff + 20 + i * 8);
+                if (start == 0 && count == 0) continue;
+                if (start == 0 || count == 0 || start > totalAllocationBlocks ||
+                    count > totalAllocationBlocks - start)
+                    throw new Exception("Catalog fork содержит некорректный extent №" + (i + 1));
+                extents.add(new long[]{start, count});
+                coveredBlocks += count;
+            }
+            long requiredBlocks = (logicalSize + allocationBlockSize - 1) / allocationBlockSize;
+            if (coveredBlocks < requiredBlocks)
+                throw new Exception("Extents Catalog fork покрывают " + coveredBlocks + " из " +
+                    requiredBlocks + " блоков. Нужен Extents Overflow.");
+
+            byte[] catalog = new byte[(int) logicalSize];
+            long logicalOffset = 0;
+            for (long[] extent : extents) {
+                if (logicalOffset >= logicalSize) break;
+                long bytes = extent[1] * allocationBlockSize;
+                int count = (int) Math.min(bytes, logicalSize - logicalOffset);
+                byte[] part = readVolumeRange(in, volume, dataForkLength,
+                    extent[0] * allocationBlockSize, count);
+                System.arraycopy(part, 0, catalog, (int) logicalOffset, count);
+                logicalOffset += count;
+            }
+            if (logicalOffset < logicalSize) throw new Exception("Catalog fork прочитан не полностью.");
+
+            int nodeSize = u16(catalog, 32);
+            long totalNodes = u32(catalog, 36);
+            long firstLeaf = u32(catalog, 24);
+            long lastLeaf = u32(catalog, 28);
+            long declaredLeafRecords = u32(catalog, 20);
+            if (nodeSize < 512 || (nodeSize & 1) != 0 ||
+                totalNodes == 0 || totalNodes > catalog.length / nodeSize ||
+                firstLeaf == 0 || lastLeaf == 0 || firstLeaf >= totalNodes || lastLeaf >= totalNodes)
+                throw new Exception("Геометрия B-tree не подходит для чтения leaf-узлов.");
+
+            boolean[] visited = new boolean[(int) totalNodes];
+            long current = firstLeaf;
+            long previous = 0;
+            long visitedCount = 0;
+            long countedRecords = 0;
+            long firstLeafBackward = -1;
+            long lastLeafForward = -1;
+            String chainError = "";
+            while (current != 0) {
+                if (current >= totalNodes) {
+                    chainError = "Ссылка ведёт за пределы B-tree: " + current;
+                    break;
+                }
+                if (visited[(int) current]) {
+                    chainError = "Обнаружен цикл в цепочке leaf-узлов на узле " + current;
+                    break;
+                }
+                if (++visitedCount > totalNodes) {
+                    chainError = "Превышено число узлов B-tree.";
+                    break;
+                }
+                visited[(int) current] = true;
+                long nodeOffset = current * (long) nodeSize;
+                if (!range(nodeOffset, nodeSize, catalog.length)) {
+                    chainError = "Leaf-узел " + current + " выходит за границы Catalog fork.";
+                    break;
+                }
+                int base = (int) nodeOffset;
+                long forward = u32(catalog, base);
+                long backward = u32(catalog, base + 4);
+                int kind = catalog[base + 8] & 255;
+                int height = catalog[base + 9] & 255;
+                int records = u16(catalog, base + 10);
+                if (visitedCount == 1) firstLeafBackward = backward;
+                lastLeafForward = forward;
+                if (kind != 0xFF) {
+                    chainError = "Узел " + current + " имеет тип 0x" +
+                        String.format(java.util.Locale.US, "%02X", kind) + ", ожидался leaf (0xFF).";
+                    break;
+                }
+                if (height != 1) {
+                    chainError = "Leaf-узел " + current + " имеет высоту " + height + ", ожидалась 1.";
+                    break;
+                }
+                if (backward != previous) {
+                    chainError = "Неверная backward-ссылка у узла " + current +
+                        ": " + backward + ", ожидалась " + previous + ".";
+                    break;
+                }
+                int tableStart = nodeSize - 2 * (records + 1);
+                if (records > (nodeSize - 14) / 2 || tableStart < 14) {
+                    chainError = "Таблица смещений записей повреждена в узле " + current;
+                    break;
+                }
+                int priorOffset = 14;
+                for (int ri = 0; ri < records; ri++) {
+                    int recordOffset = u16(catalog, base + nodeSize - 2 * (ri + 1));
+                    if (recordOffset < 14 || recordOffset >= tableStart ||
+                        recordOffset < priorOffset) {
+                        chainError = "Некорректное смещение записи " + ri + " в leaf-узле " + current;
+                        break;
+                    }
+                    priorOffset = recordOffset;
+                }
+                if (!chainError.isEmpty()) break;
+                countedRecords += records;
+                if (forward == 0) {
+                    if (current != lastLeaf) {
+                        chainError = "Цепочка завершилась на узле " + current +
+                            ", но header указывает последний leaf " + lastLeaf + ".";
+                    }
+                    break;
+                }
+                if (forward >= totalNodes) {
+                    chainError = "Forward-ссылка узла " + current + " выходит за пределы B-tree.";
+                    break;
+                }
+                previous = current;
+                current = forward;
+            }
+            boolean reachedLast = chainError.isEmpty() && current == 0 &&
+                visitedCount > 0 && previous == lastLeaf;
+            StringBuilder report = new StringBuilder("ПРОВЕРКА CATALOG LEAF-ЦЕПОЧКИ\\n");
+            report.append("Размер Catalog fork: ").append(logicalSize).append(" байт\\n")
+                .append("Размер узла: ").append(nodeSize).append(" байт\\n")
+                .append("Первый leaf из header: ").append(firstLeaf).append("\\n")
+                .append("Последний leaf из header: ").append(lastLeaf).append("\\n")
+                .append("Прочитано leaf-узлов: ").append(visitedCount).append("\\n")
+                .append("Записей в прочитанных листьях: ").append(countedRecords).append("\\n")
+                .append("Записей по header: ").append(declaredLeafRecords).append("\\n")
+                .append("Backward-ссылка первого leaf: ").append(firstLeafBackward).append("\\n")
+                .append("Forward-ссылка последнего прочитанного leaf: ").append(lastLeafForward).append("\\n")
+                .append("Цепочка дошла до последнего leaf: ").append(reachedLast ? "ДА" : "НЕТ").append("\\n");
+            if (chainError.isEmpty() && reachedLast && countedRecords == declaredLeafRecords) {
+                report.append("Проверка leaf-цепочки: OK");
+            } else {
+                report.append("Проверка leaf-цепочки: ОШИБКА\\n");
+                if (!chainError.isEmpty()) report.append("Причина: ").append(chainError);
+                else if (!reachedLast) report.append("Причина: цепочка не завершилась на ожидаемом последнем узле.");
+                else report.append("Причина: число записей не совпало с header.");
+            }
+            return report.toString();
+        }
+    }
+
     /** Reads a byte range from the logical HFSX volume, decoding its BLKX run. */
     private static byte[] readVolumeRange(RandomAccessFile in, Partition volume,
                                           long dataForkLength, long offset, int length) throws Exception {
