@@ -306,6 +306,7 @@ public class MainActivity extends Activity {
         button(actions, "Скачать выбранную IPSW", v -> downloadSelected());
         button(actions, "Распаковать IPSW", v -> extractIpsw());
         button(actions, "Проверить DMG внутри IPSW", v -> diagnoseDmgs());
+        button(actions, "Разобрать заголовок encrcdsa", v -> inspectEncryptedRootHeader());
         button(actions, "Расшифровать rootfs DMG", v -> decryptRootDmg());
         progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         progress.setMax(1000);
@@ -490,6 +491,21 @@ public class MainActivity extends Activity {
                 setStatus(report.toString());
             } catch (Exception e) {
                 setStatus("Ошибка диагностики DMG: " + e.getMessage() + "\\n" + report);
+            }
+        });
+    }
+
+    private void inspectEncryptedRootHeader() {
+        File root = new File(getFilesDir(), "firmware/extracted/048-2613-005.dmg");
+        if (!root.isFile()) {
+            setStatus("Сначала распакуй IPSW. Нужен файл 048-2613-005.dmg.");
+            return;
+        }
+        worker.execute(() -> {
+            try {
+                setStatus(EncryptedDmgHeader.inspect(root));
+            } catch (Exception e) {
+                setStatus("Ошибка анализа encrcdsa: " + e.getMessage());
             }
         });
     }
