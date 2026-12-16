@@ -244,6 +244,7 @@ public class MainActivity extends Activity {
             actions.addView(rootFsRows);
             rootFsCopyButton = button(actions, "Скопировать отчёт RootFS", v -> copyRootFsReport());
             button(actions, "Экспорт Hardlink Audit", v -> exportHardlinkAudit());
+            button(actions, "Скопировать строки Hardlink Audit", v -> copyRelevantHardlinkAudit());
             rootFsCopyButton.setEnabled(!lastRootFsReport.isEmpty());
             progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
             progress.setMax(1000);
@@ -1084,6 +1085,68 @@ public class MainActivity extends Activity {
                 setStatus("Hardlink Audit сохранён. Теперь прикрепи oldios-hardlink-audit.tsv в чат.");
             } catch (Exception e) {
                 setStatus("Ошибка экспорта Hardlink Audit: " + e.getMessage());
+            }
+        });
+    }
+
+    private void copyRelevantHardlinkAudit() {
+        File audit = new File(getFilesDir(),
+            "firmware/rootfs-extracted/.oldios-hardlink-audit.tsv");
+        if (!audit.isFile()) {
+            setStatus("Hardlink Audit не найден. Сначала извлеки HFSX RootFS.");
+            return;
+        }
+        worker.execute(() -> {
+            StringBuilder selected = new StringBuilder();
+            int matches = 0;
+            String[] terms = {"libFontStreams", "libJBIG2", "libRIP", "IOKit",
+                "GPUSupport", "libMatch", "libexslt"};
+            try (java.io.BufferedReader reader = new java.io.BufferedReader(
+                    new java.io.InputStreamReader(new FileInputStream(audit),
+                        java.nio.charset.StandardCharsets.UTF_8))) {
+                String line;
+                boolean header = true;
+                while ((line = reader.readLine()) != null) {
+                    if (header) {
+                        selected.append(line).append('\n');
+                        header = false;
+                        continue;
+                    }
+                    String[] columns = line.split("\\t", -1);
+                    String decodedPath = columns.length > 0 ? columns[0] : "";
+                    try {
+                        decodedPath = new String(android.util.Base64.decode(
+                            decodedPath, android.util.Base64.DEFAULT),
+                            java.nio.charset.StandardCharsets.UTF_8);
+                    } catch (Exception ignored) {}
+                    boolean relevant = false;
+                    for (String term : terms) {
+                        if (decodedPath.contains(term) || line.contains(term)) {
+                            relevant = true;
+                            break;
+                        }
+                    }
+                    if (relevant) {
+                        selected.append(line).append('\n');
+                        matches++;
+                    }
+                }
+                if (matches == 0) {
+                    setStatus("Совпадений в Hardlink Audit нет. Скопируй полный RootFS отчёт.");
+                    return;
+                }
+                final String result = "HARDLINK AUDIT · СТРОКИ ПО ПРОБЛЕМНЫМ ССЫЛКАМ\n" +
+                    "Совпадений: " + matches + "\n" + selected;
+                runOnUiThread(() -> {
+                    android.content.ClipboardManager clipboard =
+                        (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+                    clipboard.setPrimaryClip(android.content.ClipData.newPlainText(
+                        "OldiOS Hardlink Audit", result));
+                    android.widget.Toast.makeText(this,
+                        "Скопировано строк: " + matches, android.widget.Toast.LENGTH_LONG).show();
+                });
+            } catch (Exception e) {
+                setStatus("Ошибка чтения Hardlink Audit: " + e.getMessage());
             }
         });
     }
