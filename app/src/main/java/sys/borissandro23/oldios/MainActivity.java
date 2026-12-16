@@ -309,6 +309,7 @@ public class MainActivity extends Activity {
         button(actions, "Проверить DMG внутри IPSW", v -> diagnoseDmgs());
         button(actions, "Разобрать заголовок encrcdsa", v -> inspectEncryptedRootHeader());
         button(actions, "Расшифровать rootfs DMG", v -> decryptRootDmg());
+        button(actions, "Проверить UDIF / BLKX", v -> inspectDecryptedRootDmg());
         progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         progress.setMax(1000);
         actions.addView(progress, new LinearLayout.LayoutParams(-1, dp(8)));
@@ -571,6 +572,21 @@ public class MainActivity extends Activity {
         StringBuilder out = new StringBuilder();
         for (byte b : data) out.append(String.format(java.util.Locale.US, "%02x", b & 255));
         return out.toString();
+    }
+
+    private void inspectDecryptedRootDmg() {
+        File image = new File(getFilesDir(), "firmware/extracted/048-2613-005.decrypted.dmg");
+        if (!image.isFile()) {
+            setStatus("Сначала расшифруй 048-2613-005.dmg.");
+            return;
+        }
+        worker.execute(() -> {
+            try {
+                setStatus(UdifInspector.inspect(image));
+            } catch (Exception e) {
+                setStatus("ОШИБКА ДИАГНОСТИКИ UDIF / BLKX\n" + e.getMessage());
+            }
+        });
     }
 
     private void decryptRootDmg() {
