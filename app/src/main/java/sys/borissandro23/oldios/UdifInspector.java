@@ -23,7 +23,13 @@ public final class UdifInspector {
 
     private UdifInspector() {}
 
-    private static final class Run {\n        long type, sectorStart, sectors, compressedOffset, compressedLength;\n    }\n\n    private static final class Partition {\n        long dataStart;\n        final List<Run> runs = new ArrayList<>();
+    private static final class Run {
+        long type, sectorStart, sectors, compressedOffset, compressedLength;
+    }
+
+    private static final class Partition {
+        long dataStart;
+        final List<Run> runs = new ArrayList<>();
         String name = "unnamed";
         long firstSector;
         long sectorCount;
@@ -192,7 +198,8 @@ public final class UdifInspector {
 
         p.firstSector = u64(data, 8);
         p.sectorCount = u64(data, 16);
-        long dataStart = u64(data, 24);\n        p.dataStart = dataStart;
+        long dataStart = u64(data, 24);
+        p.dataStart = dataStart;
         long count = u32(data, 200);
         if (p.firstSector < 0 || p.sectorCount < 0 || dataStart < 0 ||
             p.firstSector > totalSectors || p.sectorCount > totalSectors - p.firstSector) {
@@ -232,7 +239,12 @@ public final class UdifInspector {
                 }
             }
 
-            Run run = new Run();\n            run.type = type; run.sectorStart = sectorStart; run.sectors = sectors;\n            run.compressedOffset = compressedOffset; run.compressedLength = compressedLength;\n            p.runs.add(run);\n\n            if (type == 0 || type == 2) {
+            Run run = new Run();
+            run.type = type; run.sectorStart = sectorStart; run.sectors = sectors;
+            run.compressedOffset = compressedOffset; run.compressedLength = compressedLength;
+            p.runs.add(run);
+
+            if (type == 0 || type == 2) {
                 p.zeroRuns++;
             } else if (type == 1) {
                 if (sectors > Long.MAX_VALUE / 512 || compressedLength != sectors * 512) {
