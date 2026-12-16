@@ -687,6 +687,212 @@ public final class UdifInspector {
         }
     }
 
+
+    /** Parses Catalog B-tree leaf records into HFS+ folders, files and thread entries. */
+    public static String inspectCatalogRecords(File file) throws Exception {
+        if (file == null || !file.isFile()) throw new Exception("Расшифрованный DMG не найден.");
+        try (RandomAccessFile in = new RandomAccessFile(file, "r")) {
+            long length = file.length();
+            if (length < KOLY_SIZE) throw new Exception("Файл короче UDIF trailer.");
+            in.seek(length - KOLY_SIZE);
+            byte[] trailer = new byte[512];
+            in.readFully(trailer);
+            if (!ascii(trailer, 0, "koly")) throw new Exception("Сигнатура koly отсутствует.");
+            long dataForkLength = u64(trailer, 32);
+            long xmlOffset = u64(trailer, 216);
+            long xmlLength = u64(trailer, 224);
+            long totalSectors = u64(trailer, 492);
+            if (xmlLength <= 0 || xmlLength > XML_LIMIT ||
+                !range(xmlOffset, xmlLength, length - KOLY_SIZE))
+                throw new Exception("Некорректный диапазон XML plist.");
+            byte[] xml = new byte[(int) xmlLength];
+            in.seek(xmlOffset);
+            in.readFully(xml);
+
+            Partition volume = null;
+            for (Partition p : parsePartitions(xml, dataForkLength, totalSectors)) {
+                if (p.name != null && p.name.toLowerCase(java.util.Locale.US).contains("apple_hfsx")) {
+                    volume = p; break;
+                }
+            }
+            if (volume == null) throw new Exception("Раздел Apple_HFSX не найден.");
+            if (!volume.valid) throw new Exception("BLKX повреждён: " + volume.error);
+
+            byte[] vh = readVolumeRange(in, volume, dataForkLength, 1024, 512);
+            String magic = new String(vh, 0, 2, StandardCharsets.US_ASCII);
+            if (!"HX".equals(magic) && !"H+".equals(magic))
+                throw new Exception("Сигнатура тома не HFSX/HFS+: " + magic);
+            long allocationBlockSize = u32(vh, 40);
+            long totalAllocationBlocks = u32(vh, 44);
+            int forkOff = 272;
+            long logicalSize = u64(vh, forkOff);
+            long forkBlocks = u32(vh, forkOff + 8);
+            if (allocationBlockSize < 512 || allocationBlockSize > 1024 * 1024 ||
+                totalAllocationBlocks == 0 || logicalSize < 512 ||
+                logicalSize > 64L * 1024 * 1024 || forkBlocks == 0)
+                throw new Exception("Параметры Catalog fork или тома некорректны.");
+
+            List<long[]> extents = new ArrayList<>();
+            long coveredBlocks = 0;
+            for (int i = 0; i < 8; i++) {
+                long start = u32(vh, forkOff + 16 + i * 8);
+                long count = u32(vh, forkOff + 20 + i * 8);
+                if (start == 0 && count == 0) continue;
+                if (start == 0 || count == 0 || start > totalAllocationBlocks ||
+                    count > totalAllocationBlocks - start)
+                    throw new Exception("Catalog fork содержит некорректный extent №" + (i + 1));
+                extents.add(new long[]{start, count});
+                coveredBlocks += count;
+            }
+            long requiredBlocks = (logicalSize + allocationBlockSize - 1) / allocationBlockSize;
+            if (coveredBlocks < requiredBlocks)
+                throw new Exception("Extents Catalog fork покрывают " + coveredBlocks + " из " +
+                    requiredBlocks + " блоков. Нужен Extents Overflow.");
+
+            byte[] catalog = new byte[(int) logicalSize];
+            long logicalOffset = 0;
+            for (long[] extent : extents) {
+                if (logicalOffset >= logicalSize) break;
+                long bytes = extent[1] * allocationBlockSize;
+                int count = (int) Math.min(bytes, logicalSize - logicalOffset);
+                byte[] part = readVolumeRange(in, volume, dataForkLength,
+                    extent[0] * allocationBlockSize, count);
+                System.arraycopy(part, 0, catalog, (int) logicalOffset, count);
+                logicalOffset += count;
+            }
+            if (logicalOffset < logicalSize) throw new Exception("Catalog fork прочитан не полностью.");
+
+            int nodeSize = u16(catalog, 32);
+            long totalNodes = u32(catalog, 36);
+            long firstLeaf = u32(catalog, 24);
+            long lastLeaf = u32(catalog, 28);
+            long expectedRecords = u32(catalog, 20);
+            if (nodeSize < 512 || (nodeSize & 1) != 0 ||
+                totalNodes == 0 || totalNodes > catalog.length / nodeSize ||
+                firstLeaf == 0 || lastLeaf == 0 || firstLeaf >= totalNodes || lastLeaf >= totalNodes)
+                throw new Exception("Геометрия Catalog B-tree некорректна.");
+
+            long folderCount = 0, fileCount = 0, folderThreadCount = 0, fileThreadCount = 0;
+            long unknownCount = 0, parsedCount = 0, malformedCount = 0;
+            long current = firstLeaf, previous = 0;
+            boolean[] visited = new boolean[(int) totalNodes];
+            List<String> samples = new ArrayList<>();
+            String parseError = "";
+            while (current != 0) {
+                if (current >= totalNodes || visited[(int) current])
+                    throw new Exception("Повреждена leaf-цепочка при чтении записей, узел " + current);
+                visited[(int) current] = true;
+                int base = (int) (current * (long) nodeSize);
+                if (!range(base, nodeSize, catalog.length))
+                    throw new Exception("Leaf-узел выходит за границы Catalog fork.");
+                long forward = u32(catalog, base);
+                long backward = u32(catalog, base + 4);
+                int kind = catalog[base + 8] & 255;
+                int height = catalog[base + 9] & 255;
+                int records = u16(catalog, base + 10);
+                if (kind != 0xFF || height != 1 || backward != previous)
+                    throw new Exception("Неверный дескриптор leaf-узла " + current + ".");
+                int tableStart = nodeSize - 2 * (records + 1);
+                if (records > (nodeSize - 14) / 2 || tableStart < 14)
+                    throw new Exception("Таблица смещений повреждена в узле " + current + ".");
+
+                for (int ri = 0; ri < records; ri++) {
+                    int recStart = u16(catalog, base + nodeSize - 2 * (ri + 1));
+                    int recEnd = (ri + 1 < records)
+                        ? u16(catalog, base + nodeSize - 2 * (ri + 2)) : tableStart;
+                    if (recStart < 14 || recEnd <= recStart || recEnd > tableStart) {
+                        malformedCount++;
+                        parseError = "Некорректные границы записи в leaf " + current + ", индекс " + ri;
+                        break;
+                    }
+                    int keyLength = u16(catalog, base + recStart);
+                    int keyStart = recStart + 2;
+                    if (keyLength < 6 || keyLength > recEnd - keyStart) {
+                        malformedCount++;
+                        parseError = "Некорректная длина Catalog key в leaf " + current + ", индекс " + ri;
+                        break;
+                    }
+                    long parentId = u32(catalog, base + keyStart);
+                    int nameLength = u16(catalog, base + keyStart + 4);
+                    long requiredKeyLength = 6L + nameLength * 2L;
+                    if (requiredKeyLength > keyLength) {
+                        malformedCount++;
+                        parseError = "Имя Catalog key выходит за границы ключа в leaf " + current;
+                        break;
+                    }
+                    String name = new String(catalog, base + keyStart + 6,
+                        nameLength * 2, StandardCharsets.UTF_16BE);
+                    int dataStart = keyStart + keyLength;
+                    if ((dataStart & 1) != 0) dataStart++;
+                    if (dataStart + 2 > recEnd) {
+                        malformedCount++;
+                        parseError = "Отсутствует recordType в leaf " + current;
+                        break;
+                    }
+                    int recordType = u16(catalog, base + dataStart);
+                    int payloadLength = recEnd - dataStart;
+                    if (recordType == 1) {
+                        if (payloadLength < 88) { malformedCount++; parseError = "Укороченная Folder record"; break; }
+                        folderCount++;
+                    } else if (recordType == 2) {
+                        if (payloadLength < 248) { malformedCount++; parseError = "Укороченная File record"; break; }
+                        fileCount++;
+                    } else if (recordType == 3 || recordType == 4) {
+                        if (payloadLength < 10) { malformedCount++; parseError = "Укороченная Thread record"; break; }
+                        int threadNameLength = u16(catalog, base + dataStart + 8);
+                        if (10L + threadNameLength * 2L > payloadLength) {
+                            malformedCount++; parseError = "Имя Thread record выходит за границы записи"; break;
+                        }
+                        if (recordType == 3) folderThreadCount++; else fileThreadCount++;
+                    } else {
+                        unknownCount++;
+                    }
+                    parsedCount++;
+                    if (samples.size() < 8 && recordType >= 1 && recordType <= 4) {
+                        String kindName = recordType == 1 ? "ПАПКА" :
+                            recordType == 2 ? "ФАЙЛ" :
+                            recordType == 3 ? "THREAD-ПАПКИ" : "THREAD-ФАЙЛА";
+                        String shownName = name.isEmpty() ? "(пустое имя)" : name;
+                        if (shownName.length() > 64) shownName = shownName.substring(0, 64) + "…";
+                        samples.add(kindName + " | parentID=" + parentId + " | " + shownName);
+                    }
+                }
+                if (!parseError.isEmpty()) break;
+                if (forward == 0) {
+                    if (current != lastLeaf) parseError = "Leaf-цепочка завершилась не на lastLeaf.";
+                    break;
+                }
+                if (forward >= totalNodes) { parseError = "Forward-ссылка вышла за пределы B-tree."; break; }
+                previous = current;
+                current = forward;
+            }
+
+            StringBuilder report = new StringBuilder("РАЗБОР CATALOG RECORDS\n");
+            report.append("Формат тома: ").append(magic).append('\n')
+                .append("Размер Catalog fork: ").append(logicalSize).append(" байт\n")
+                .append("Размер leaf-узла: ").append(nodeSize).append(" байт\n")
+                .append("Обработано записей: ").append(parsedCount).append(" / ").append(expectedRecords).append('\n')
+                .append("Папки: ").append(folderCount).append('\n')
+                .append("Файлы: ").append(fileCount).append('\n')
+                .append("Thread записей папок: ").append(folderThreadCount).append('\n')
+                .append("Thread записей файлов: ").append(fileThreadCount).append('\n')
+                .append("Неизвестные типы: ").append(unknownCount).append('\n')
+                .append("Повреждённые записи: ").append(malformedCount).append('\n');
+            if (!samples.isEmpty()) {
+                report.append("\nПримеры записей:\n");
+                for (String sample : samples) report.append("  ").append(sample).append('\n');
+            }
+            if (parseError.isEmpty() && parsedCount == expectedRecords && malformedCount == 0)
+                report.append("\nПроверка Catalog records: OK");
+            else {
+                report.append("\nПроверка Catalog records: НЕ ПОЛНОСТЬЮ ПРОЙДЕНА");
+                if (!parseError.isEmpty()) report.append("\nПричина: ").append(parseError);
+                else if (parsedCount != expectedRecords) report.append("\nПричина: число записей не совпало с header.");
+            }
+            return report.toString();
+        }
+    }
+
     /** Reads a byte range from the logical HFSX volume, decoding its BLKX run. */
     private static byte[] readVolumeRange(RandomAccessFile in, Partition volume,
                                           long dataForkLength, long offset, int length) throws Exception {
