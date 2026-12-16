@@ -237,7 +237,12 @@ public final class RootFsInspector {
                 stack.add(part);
             }
         }
-        return join(stack);
+        StringBuilder normalized = new StringBuilder();
+        for (String part : stack) {
+            if (normalized.length() > 0) normalized.append('/');
+            normalized.append(part);
+        }
+        return normalized.toString();
     }
 
     private static void scan(File root, File directory, Counts counts) throws IOException {
