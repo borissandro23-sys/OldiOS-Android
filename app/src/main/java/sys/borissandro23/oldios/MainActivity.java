@@ -39,6 +39,7 @@ public class MainActivity extends Activity {
     private static final int PICK_MACHO_REQUEST = 6201;
     private static final int PICK_DYLIB_REQUEST = 6202;
     private static final int PICK_IPSW_REQUEST = 6203;
+    private static final int EXPORT_HARDLINK_AUDIT_REQUEST = 6204;
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private LinearLayout page;
     private TextView status;
@@ -242,6 +243,7 @@ public class MainActivity extends Activity {
             rootFsRows.setOrientation(LinearLayout.VERTICAL);
             actions.addView(rootFsRows);
             rootFsCopyButton = button(actions, "Скопировать отчёт RootFS", v -> copyRootFsReport());
+            button(actions, "Экспорт Hardlink Audit", v -> exportHardlinkAudit());
             rootFsCopyButton.setEnabled(!lastRootFsReport.isEmpty());
             progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
             progress.setMax(1000);
@@ -1047,6 +1049,45 @@ public class MainActivity extends Activity {
         });
     }
 
+    private void exportHardlinkAudit() {
+        File audit = new File(getFilesDir(),
+            "firmware/rootfs-extracted/.oldios-hardlink-audit.tsv");
+        if (!audit.isFile()) {
+            setStatus("Файл Hardlink Audit не найден. Сначала извлеки HFSX RootFS.");
+            return;
+        }
+        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("text/tab-separated-values");
+        intent.putExtra(Intent.EXTRA_TITLE, "oldios-hardlink-audit.tsv");
+        try {
+            startActivityForResult(intent, EXPORT_HARDLINK_AUDIT_REQUEST);
+        } catch (Exception e) {
+            setStatus("Не удалось открыть сохранение файла: " + e.getMessage());
+        }
+    }
+
+    private void exportHardlinkAuditTo(Uri destination) {
+        File source = new File(getFilesDir(),
+            "firmware/rootfs-extracted/.oldios-hardlink-audit.tsv");
+        worker.execute(() -> {
+            try {
+                if (!source.isFile()) throw new Exception("Файл Hardlink Audit больше не существует.");
+                try (InputStream in = new FileInputStream(source);
+                     java.io.OutputStream out = getContentResolver().openOutputStream(destination, "wt")) {
+                    if (out == null) throw new Exception("Android не открыл файл для записи.");
+                    byte[] buffer = new byte[32768];
+                    int count;
+                    while ((count = in.read(buffer)) != -1) out.write(buffer, 0, count);
+                    out.flush();
+                }
+                setStatus("Hardlink Audit сохранён. Теперь прикрепи oldios-hardlink-audit.tsv в чат.");
+            } catch (Exception e) {
+                setStatus("Ошибка экспорта Hardlink Audit: " + e.getMessage());
+            }
+        });
+    }
+
     private void copyRootFsReport() {
         if (lastRootFsReport == null || lastRootFsReport.isEmpty()) {
             android.widget.Toast.makeText(this, "Отчёт RootFS пока пуст", android.widget.Toast.LENGTH_SHORT).show();
@@ -1236,6 +1277,10 @@ public class MainActivity extends Activity {
     @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
         if (resultCode != RESULT_OK || data == null) return;
+        if (requestCode == EXPORT_HARDLINK_AUDIT_REQUEST) {
+            if (data.getData() != null) exportHardlinkAuditTo(data.getData());
+            return;
+        }
         if (requestCode == PICK_IPSW_REQUEST) {
             if (data.getData() != null) importIpsw(data.getData());
             return;
