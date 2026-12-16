@@ -38,39 +38,35 @@ public final class UdifInspector {
         long length = file.length();
         if (length < KOLY_SIZE) throw new Exception("Файл короче UDIF trailer.");
 
-        long dataForkOffset;
-        long dataForkLength;
-        long xmlOffset;
-        long xmlLength;
-        long sectorCount;
-        long version;
         try (RandomAccessFile in = new RandomAccessFile(file, "r")) {
             in.seek(length - KOLY_SIZE);
             byte[] trailer = new byte[512];
             in.readFully(trailer);
-            if (!ascii(trailer, 0, "koly")) throw new Exception("Сигнатура koly отсутствует в последних 512 байтах.");
+            if (!ascii(trailer, 0, "koly"))
+                throw new Exception("Сигнатура koly отсутствует в последних 512 байтах.");
 
-            version = u32(trailer, 4);
+            long version = u32(trailer, 4);
             long headerSize = u32(trailer, 8);
-            dataForkOffset = u64(trailer, 24);
-            dataForkLength = u64(trailer, 32);
-            xmlOffset = u64(trailer, 216);
-            xmlLength = u64(trailer, 224);
-            sectorCount = u64(trailer, 492);
+            long dataForkOffset = u64(trailer, 24);
+            long dataForkLength = u64(trailer, 32);
+            long xmlOffset = u64(trailer, 216);
+            long xmlLength = u64(trailer, 224);
+            long totalSectors = u64(trailer, 492);
 
             if (headerSize != 512) throw new Exception("Неожиданный размер koly header: " + headerSize);
             if (version < 4) throw new Exception("Поддерживаются UDIF trailer версии 4 и выше; получена " + version + ".");
             if (!range(dataForkOffset, dataForkLength, length - KOLY_SIZE))
                 throw new Exception("Data fork выходит за границы контейнера.");
-            if (xmlLength <= 0 || xmlLength > XML_LIMIT || !range(xmlOffset, xmlLength, length - KOLY_SIZE))
+            if (xmlLength <= 0 || xmlLength > XML_LIMIT ||
+                !range(xmlOffset, xmlLength, length - KOLY_SIZE))
                 throw new Exception("XML property list отсутствует, слишком велик или выходит за границы контейнера.");
-            if (sectorCount <= 0 || sectorCount > Long.MAX_VALUE / 512)
+            if (totalSectors <= 0 || totalSectors > Long.MAX_VALUE / 512)
                 throw new Exception("Некорректное число виртуальных секторов.");
 
             byte[] xml = new byte[(int) xmlLength];
             in.seek(xmlOffset);
             in.readFully(xml);
-            List<Partition> partitions = parsePartitions(xml);
+            List<Partition> partitions = parsePartitions(xml, dataForkLength, totalSectors);
 
             StringBuilder report = new StringBuilder("ДИАГНОСТИКА UDIF / ROOTFS\n");
             report.append("Файл: ").append(file.getName()).append('\n')
@@ -81,12 +77,12 @@ public final class UdifInspector {
                 .append(", size=").append(dataForkLength).append(" байт\n")
                 .append("XML plist: offset=").append(xmlOffset)
                 .append(", size=").append(xmlLength).append(" байт\n")
-                .append("Виртуальный диск: ").append(sectorCount)
-                .append(" секторов / ").append(sectorCount * 512).append(" байт\n")
+                .append("Виртуальный диск: ").append(totalSectors)
+                .append(" секторов / ").append(totalSectors * 512).append(" байт\n")
                 .append("BLKX-разделов найдено: ").append(partitions.size()).append("\n");
 
             if (partitions.isEmpty()) {
-                report.append("В XML не найдены корректные BLKX-таблицы.\n");
+                report.append("В XML не найдены BLKX-таблицы.\n");
             } else {
                 for (int i = 0; i < partitions.size(); i++) {
                     Partition p = partitions.get(i);
@@ -105,10 +101,13 @@ public final class UdifInspector {
         }
     }
 
-    private static List<Partition> parsePartitions(byte[] xml) throws Exception {
+    private static List<Partition> parsePartitions(byte[] xml, long dataForkLength,
+                                                    long totalSectors) throws Exception {
         List<Partition> result = new ArrayList<>();
         XmlPullParser parser = Xml.newPullParser();
+        parser.setFeature(XmlPullParser.FEATURE_PROCESS_DOCDECL, false);
         parser.setInput(new ByteArrayInputStream(xml), StandardCharsets.UTF_8.name());
+
         String pendingKey = null;
         String partitionName = null;
         boolean waitingForBlkxArray = false;
@@ -131,16 +130,17 @@ public final class UdifInspector {
                     inBlkxArray = true;
                     arrayDepth = parser.getDepth();
                     waitingForBlkxArray = false;
-                } else if ("string".equals(tag) && "Name".equals(pendingKey)) {
+                } else if (inBlkxArray && parser.getDepth() > arrayDepth &&
+                           "string".equals(tag) && "Name".equals(pendingKey)) {
                     partitionName = parser.nextText();
                     pendingKey = null;
-                } else if ("data".equals(tag) && "Data".equals(pendingKey)) {
+                } else if (inBlkxArray && parser.getDepth() > arrayDepth &&
+                           "data".equals(tag) && "Data".equals(pendingKey)) {
                     String encoded = parser.nextText();
                     pendingKey = null;
                     try {
                         byte[] mish = Base64.decode(encoded, Base64.DEFAULT);
-                        Partition p = parseMish(mish, partitionName);
-                        result.add(p);
+                        result.add(parseMish(mish, partitionName, dataForkLength, totalSectors));
                     } catch (IllegalArgumentException e) {
                         Partition bad = new Partition();
                         bad.name = partitionName == null ? "unnamed" : partitionName;
@@ -159,20 +159,28 @@ public final class UdifInspector {
         return result;
     }
 
-    private static Partition parseMish(byte[] data, String name) {
+    private static Partition parseMish(byte[] data, String name, long dataForkLength,
+                                       long totalSectors) {
         Partition p = new Partition();
         p.name = name == null || name.isEmpty() ? "unnamed" : name;
         if (data.length < MISH_HEADER_SIZE || !ascii(data, 0, "mish")) {
             p.error = "сигнатура mish отсутствует или заголовок обрезан";
             return p;
         }
+
         p.firstSector = u64(data, 8);
         p.sectorCount = u64(data, 16);
         long count = u32(data, 200);
+        if (p.firstSector < 0 || p.sectorCount < 0 ||
+            p.firstSector > totalSectors || p.sectorCount > totalSectors - p.firstSector) {
+            p.error = "диапазон раздела выходит за виртуальный диск";
+            return p;
+        }
         if (count > 100000 || MISH_HEADER_SIZE + count * MISH_RUN_SIZE > data.length) {
             p.error = "таблица run-записей выходит за границы BLKX";
             return p;
         }
+
         p.runCount = (int) count;
         for (int i = 0; i < p.runCount; i++) {
             int off = MISH_HEADER_SIZE + i * MISH_RUN_SIZE;
@@ -181,11 +189,22 @@ public final class UdifInspector {
             long sectors = u64(data, off + 16);
             long compressedOffset = u64(data, off + 24);
             long compressedLength = u64(data, off + 32);
+
             if (sectorStart < 0 || sectors < 0 || compressedOffset < 0 || compressedLength < 0 ||
                 sectorStart > Long.MAX_VALUE - sectors) {
                 p.error = "переполнение диапазона в run-записи " + i;
                 return p;
             }
+            if (sectorStart < p.firstSector ||
+                sectorStart + sectors > p.firstSector + p.sectorCount) {
+                p.error = "run-запись " + i + " выходит за границы раздела";
+                return p;
+            }
+            if (type != 0 && !range(compressedOffset, compressedLength, dataForkLength)) {
+                p.error = "данные run-записи " + i + " выходят за границы data fork";
+                return p;
+            }
+
             if (type == 0) p.zeroRuns++;
             else if (type == 1) p.rawRuns++;
             else p.compressedRuns++;
