@@ -333,7 +333,7 @@ public class MainActivity extends Activity {
                 report.append("Linux Kernel: ").append(kernelStatus).append("\\n")
                     .append("Версия: ").append(kernel).append("\\n")
                     .append("Архитектура: ").append(uts.machine).append("\\n")
-                    .append("Минимальная версия ядра для runtime пока не зафиксирована; требуется сверка с выбранной реализацией.\\n\\n")
+                    .append("Минимальная версия ядра для runtime пока не зафиксирована; требуется сверка с выбранной реализацией.\\n\\n")\n                    .append(KernelCompatibility.inspect()).append("\\n\\n")
                     .append("CPU Instructions: ").append(cpuStatus).append("\\n")
                     .append("ABI: ").append(join(Build.SUPPORTED_ABIS)).append("\\n")
                     .append("NEON/ASIMD: ").append(neon ? "доступен" : "не подтверждён").append("\\n")
