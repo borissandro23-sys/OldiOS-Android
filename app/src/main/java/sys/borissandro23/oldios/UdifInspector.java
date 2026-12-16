@@ -10,6 +10,8 @@ import java.io.File;
 import java.io.RandomAccessFile;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Map;
+import java.util.TreeMap;
 import java.util.List;
 import java.io.ByteArrayOutputStream;
 import java.util.zip.InflaterInputStream;
@@ -37,6 +39,7 @@ public final class UdifInspector {
         int rawRuns;
         int zeroRuns;
         int compressedRuns;
+        final Map<Long, Integer> runTypeCounts = new TreeMap<>();
         boolean valid;
         String error = "";
     }
@@ -100,8 +103,19 @@ public final class UdifInspector {
                         .append("  Записей блоков: ").append(p.runCount).append('\n')
                         .append("  RAW: ").append(p.rawRuns)
                         .append(", ZERO: ").append(p.zeroRuns)
-                        .append(", сжатых/прочих: ").append(p.compressedRuns).append('\n')
-                        .append("  Проверка BLKX: ").append(p.valid ? "OK" : "ОШИБКА: " + p.error).append('\n');
+                        .append(", сжатых/прочих: ").append(p.compressedRuns).append('\n');
+                    if (!p.runTypeCounts.isEmpty()) {
+                        report.append("  Типы run: ");
+                        boolean firstType = true;
+                        for (Map.Entry<Long, Integer> entry : p.runTypeCounts.entrySet()) {
+                            if (!firstType) report.append(", ");
+                            firstType = false;
+                            report.append(String.format(java.util.Locale.US, "0x%08X", entry.getKey()))
+                                .append(" x ").append(entry.getValue());
+                        }
+                        report.append('\n');
+                    }
+                    report.append("  Проверка BLKX: ").append(p.valid ? "OK" : "ОШИБКА: " + p.error).append('\n');
                 }
             }
             report.append("\nHFS+ пока не проверен: следующий шаг прочитает нужные блоки раздела и найдёт заголовок H+/HX.");
@@ -239,6 +253,7 @@ public final class UdifInspector {
                 }
             }
 
+            p.runTypeCounts.put(type, p.runTypeCounts.containsKey(type) ? p.runTypeCounts.get(type) + 1 : 1);
             Run run = new Run();
             run.type = type; run.sectorStart = sectorStart; run.sectors = sectors;
             run.compressedOffset = compressedOffset; run.compressedLength = compressedLength;
