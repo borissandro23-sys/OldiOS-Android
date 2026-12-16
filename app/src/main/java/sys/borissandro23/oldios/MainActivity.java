@@ -507,6 +507,8 @@ public class MainActivity extends Activity {
             String first = hexBytes(head);
             String last = hexBytes(java.util.Arrays.copyOfRange(tail, Math.max(0, tail.length - 8), tail.length));
             boolean footer = containsAscii(tail, "cdsaencr");
+            boolean encryptedV2 = head.length == 8 &&
+                new String(head, java.nio.charset.StandardCharsets.US_ASCII).equals("encrcdsa");
             boolean udif = tail.length >= 512 &&
                 tail[tail.length - 512] == 'k' && tail[tail.length - 511] == 'o' &&
                 tail[tail.length - 510] == 'l' && tail[tail.length - 509] == 'y';
@@ -518,7 +520,8 @@ public class MainActivity extends Activity {
             }
             return file.getName() + " | " + formatBytes(length) +
                 " | head=" + first + " | tail=" + last +
-                " | cdsaencr=" + (footer ? "есть" : "нет") +
+                " | encrcdsa-v2=" + (encryptedV2 ? "есть (заголовок в начале)" : "нет") +
+                " | cdsaencr-v1-footer=" + (footer ? "есть" : "нет") +
                 " | koly=" + (udif ? "есть" : "нет") +
                 " | HFS-заголовок=" + (hfs ? "есть" : "нет");
         }
