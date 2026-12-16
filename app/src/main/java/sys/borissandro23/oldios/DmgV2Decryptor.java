@@ -1,6 +1,11 @@
 package sys.borissandro23.oldios;
 
+import java.io.BufferedInputStream;
+import java.io.BufferedOutputStream;
 import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.InputStream;
 import java.io.RandomAccessFile;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
@@ -115,10 +120,16 @@ public final class DmgV2Decryptor {
                 throw new GeneralSecurityException("Последний зашифрованный блок выходит за границы файла.");
             }
 
-            try (RandomAccessFile out = new RandomAccessFile(output, "rw")) {
-                out.setLength(0);
-                byte[] encrypted = new byte[(int) blockSize];
+            // Stream the payload sequentially. The previous implementation performed
+            // millions of tiny seeks and writes; 1 MiB buffers reduce filesystem overhead.
+            try (BufferedInputStream payloadIn = new BufferedInputStream(new FileInputStream(input), 1024 * 1024);
+                 BufferedOutputStream payloadOut = new BufferedOutputStream(new FileOutputStream(output, false), 1024 * 1024)) {
+                skipFully(payloadIn, dataOffset);
+                int blockBytes = (int) blockSize;
+                byte[] encrypted = new byte[blockBytes];
+                byte[] decrypted = new byte[blockBytes];
                 byte[] counter = new byte[4];
+                byte[] iv = new byte[16];
                 Mac mac = Mac.getInstance("HmacSHA1");
                 mac.init(new SecretKeySpec(hmacKey, "HmacSHA1"));
                 Cipher aes = Cipher.getInstance("AES/CBC/NoPadding");
@@ -126,30 +137,28 @@ public final class DmgV2Decryptor {
 
                 long processed = 0;
                 for (long block = 0; block < blockCount; block++) {
-                    in.seek(dataOffset + block * blockSize);
-                    in.readFully(encrypted);
+                    readFully(payloadIn, encrypted);
 
                     counter[0] = (byte) (block >>> 24);
                     counter[1] = (byte) (block >>> 16);
                     counter[2] = (byte) (block >>> 8);
                     counter[3] = (byte) block;
                     byte[] digest = mac.doFinal(counter);
-                    byte[] iv = new byte[16];
                     System.arraycopy(digest, 0, iv, 0, iv.length);
 
                     aes.init(Cipher.DECRYPT_MODE, aesSpec, new IvParameterSpec(iv));
-                    byte[] decrypted = aes.doFinal(encrypted);
+                    aes.doFinal(encrypted, 0, encrypted.length, decrypted, 0);
                     // The final encrypted block is padded to blockSize, but dataLen
                     // describes the exact plaintext length. Do not write the padding.
                     int plainBytes = (int) Math.min(blockSize, dataSize - block * blockSize);
-                    out.write(decrypted, 0, plainBytes);
+                    payloadOut.write(decrypted, 0, plainBytes);
 
                     processed += blockSize;
                     if (progress != null && (block % 256 == 255 || block + 1 == blockCount)) {
                         progress.onProgress(processed, encryptedLength);
                     }
                 }
-                out.getFD().sync();
+                payloadOut.flush();
             }
         } catch (Exception e) {
             if (output.exists()) output.delete();
@@ -177,6 +186,28 @@ public final class DmgV2Decryptor {
             "Проверка UDIF trailer (koly): OK\n" +
             "Результат: " + output.getAbsolutePath() + "\n" +
             "Проверка выполнена по сигнатуре контейнера; содержимое HFS+ ещё не проверено.";
+    }
+
+    private static void skipFully(InputStream in, long count) throws Exception {
+        long remaining = count;
+        while (remaining > 0) {
+            long skipped = in.skip(remaining);
+            if (skipped > 0) {
+                remaining -= skipped;
+            } else {
+                if (in.read() < 0) throw new java.io.EOFException("Не удалось перейти к данным DMG.");
+                remaining--;
+            }
+        }
+    }
+
+    private static void readFully(InputStream in, byte[] buffer) throws Exception {
+        int offset = 0;
+        while (offset < buffer.length) {
+            int read = in.read(buffer, offset, buffer.length - offset);
+            if (read < 0) throw new java.io.EOFException("Зашифрованные данные DMG неожиданно закончились.");
+            offset += read;
+        }
     }
 
     private static boolean hasUdifTrailer(File file) throws Exception {
