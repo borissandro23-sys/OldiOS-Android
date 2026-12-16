@@ -11,6 +11,8 @@ import java.io.RandomAccessFile;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import java.io.ByteArrayOutputStream;
+import java.util.zip.InflaterInputStream;
 
 /** Read-only parser for the UDIF koly trailer and XML/BLKX partition map. */
 public final class UdifInspector {
@@ -21,7 +23,7 @@ public final class UdifInspector {
 
     private UdifInspector() {}
 
-    private static final class Partition {
+    private static final class Run {\n        long type, sectorStart, sectors, compressedOffset, compressedLength;\n    }\n\n    private static final class Partition {\n        long dataStart;\n        final List<Run> runs = new ArrayList<>();
         String name = "unnamed";
         long firstSector;
         long sectorCount;
@@ -190,7 +192,7 @@ public final class UdifInspector {
 
         p.firstSector = u64(data, 8);
         p.sectorCount = u64(data, 16);
-        long dataStart = u64(data, 24);
+        long dataStart = u64(data, 24);\n        p.dataStart = dataStart;
         long count = u32(data, 200);
         if (p.firstSector < 0 || p.sectorCount < 0 || dataStart < 0 ||
             p.firstSector > totalSectors || p.sectorCount > totalSectors - p.firstSector) {
@@ -230,7 +232,7 @@ public final class UdifInspector {
                 }
             }
 
-            if (type == 0 || type == 2) {
+            Run run = new Run();\n            run.type = type; run.sectorStart = sectorStart; run.sectors = sectors;\n            run.compressedOffset = compressedOffset; run.compressedLength = compressedLength;\n            p.runs.add(run);\n\n            if (type == 0 || type == 2) {
                 p.zeroRuns++;
             } else if (type == 1) {
                 if (sectors > Long.MAX_VALUE / 512 || compressedLength != sectors * 512) {
@@ -249,6 +251,117 @@ public final class UdifInspector {
         }
         p.valid = true;
         return p;
+    }
+
+
+    /** Reads the HFSX volume header at partition-relative byte offset 1024. */
+    public static String inspectHfsx(File file) throws Exception {
+        if (file == null || !file.isFile()) throw new Exception("Расшифрованный DMG не найден.");
+        long length = file.length();
+        try (RandomAccessFile in = new RandomAccessFile(file, "r")) {
+            if (length < KOLY_SIZE) throw new Exception("Файл короче UDIF trailer.");
+            in.seek(length - KOLY_SIZE);
+            byte[] trailer = new byte[512];
+            in.readFully(trailer);
+            if (!ascii(trailer, 0, "koly")) throw new Exception("Сигнатура koly отсутствует.");
+            long dataForkLength = u64(trailer, 32);
+            long xmlOffset = u64(trailer, 216);
+            long xmlLength = u64(trailer, 224);
+            long totalSectors = u64(trailer, 492);
+            if (xmlLength <= 0 || xmlLength > XML_LIMIT ||
+                !range(xmlOffset, xmlLength, length - KOLY_SIZE))
+                throw new Exception("Некорректный диапазон XML plist.");
+            byte[] xml = new byte[(int) xmlLength];
+            in.seek(xmlOffset);
+            in.readFully(xml);
+            List<Partition> partitions = parsePartitions(xml, dataForkLength, totalSectors);
+            Partition hfsx = null;
+            for (Partition p : partitions) {
+                if (p.name != null && p.name.toLowerCase(java.util.Locale.US).contains("apple_hfsx")) {
+                    hfsx = p; break;
+                }
+            }
+            if (hfsx == null) throw new Exception("Раздел Apple_HFSX не найден.");
+            if (!hfsx.valid) throw new Exception("Таблица BLKX раздела повреждена: " + hfsx.error);
+            Run target = null;
+            for (Run run : hfsx.runs) {
+                if (run.sectorStart <= 2 && run.sectors > 2 - run.sectorStart) {
+                    target = run; break;
+                }
+            }
+            if (target == null) throw new Exception("BLKX не описывает сектор 2 с заголовком HFSX.");
+            byte[] headerSector = new byte[512];
+            if (target.type == 0 || target.type == 2) {
+                // Sparse/unused run is logically zero-filled.
+            } else if (target.type == 1) {
+                long absolute = hfsx.dataStart + target.compressedOffset +
+                    (2 - target.sectorStart) * 512L;
+                in.seek(absolute);
+                in.readFully(headerSector);
+            } else if (target.type == 0x80000005L) {
+                if (target.compressedLength > 32L * 1024 * 1024 ||
+                    target.sectors > 32L * 1024 * 1024 / 512)
+                    throw new Exception("ZLIB run превышает безопасный лимит 32 МБ.");
+                byte[] compressed = new byte[(int) target.compressedLength];
+                long absolute = hfsx.dataStart + target.compressedOffset;
+                if (!range(absolute, compressed.length, dataForkLength))
+                    throw new Exception("Сжатый блок выходит за границы data fork.");
+                in.seek(absolute);
+                in.readFully(compressed);
+                int expected = (int) (target.sectors * 512L);
+                byte[] expanded;
+                try (InflaterInputStream inflater = new InflaterInputStream(new ByteArrayInputStream(compressed));
+                     ByteArrayOutputStream out = new ByteArrayOutputStream(expected)) {
+                    byte[] buffer = new byte[8192]; int n; int total = 0;
+                    while ((n = inflater.read(buffer)) != -1) {
+                        total += n;
+                        if (total > expected) throw new Exception("ZLIB распаковал больше ожидаемого размера.");
+                        out.write(buffer, 0, n);
+                    }
+                    if (total != expected) throw new Exception("ZLIB размер не совпал: " + total + " вместо " + expected);
+                    expanded = out.toByteArray();
+                }
+                int offset = (int) ((2 - target.sectorStart) * 512L);
+                System.arraycopy(expanded, offset, headerSector, 0, 512);
+            } else {
+                throw new Exception("Сектор заголовка находится в сжатом run типа " +
+                    String.format(java.util.Locale.US, "0x%08X", target.type) +
+                    ". Пока реализована распаковка ZLIB (0x80000005); этот тип требует отдельного декодера.");
+            }
+
+            String magic = new String(headerSector, 0, 2, StandardCharsets.US_ASCII);
+            StringBuilder report = new StringBuilder("ПРОВЕРКА HFSX / HFS+\\n");
+            report.append("Раздел: ").append(hfsx.name).append("\\n")
+                .append("Начало раздела: сектор ").append(hfsx.firstSector).append("\\n")
+                .append("Заголовок: смещение 1024 байта (сектор 2)\\n")
+                .append("BLKX run: тип ").append(String.format(java.util.Locale.US, "0x%08X", target.type))
+                .append(", секторов ").append(target.sectors).append("\\n")
+                .append("Сигнатура: ").append(magic).append("\\n");
+            if (!"HX".equals(magic) && !"H+".equals(magic)) {
+                report.append("Результат: сигнатура HFSX/HFS+ не распознана.");
+                return report.toString();
+            }
+            int version = u16(headerSector, 2);
+            long attributes = u32(headerSector, 4);
+            long fileCount = u32(headerSector, 32);
+            long folderCount = u32(headerSector, 36);
+            long blockSize = u32(headerSector, 40);
+            long totalBlocks = u32(headerSector, 44);
+            long freeBlocks = u32(headerSector, 48);
+            report.append("Версия тома: ").append(version).append("\\n")
+                .append("Атрибуты: 0x").append(String.format(java.util.Locale.US, "%08X", attributes)).append("\\n")
+                .append("Файлов: ").append(fileCount).append("\\n")
+                .append("Папок: ").append(folderCount).append("\\n")
+                .append("Размер allocation-блока: ").append(blockSize).append(" байт\\n")
+                .append("Всего allocation-блоков: ").append(totalBlocks).append("\\n")
+                .append("Свободно allocation-блоков: ").append(freeBlocks).append("\\n")
+                .append("Проверка заголовка: ").append(blockSize > 0 && totalBlocks > 0 && freeBlocks <= totalBlocks ? "OK" : "ОШИБКА параметров");
+            return report.toString();
+        }
+    }
+
+    private static int u16(byte[] b, int p) {
+        return ((b[p] & 255) << 8) | (b[p + 1] & 255);
     }
 
     private static boolean range(long offset, long size, long limit) {
