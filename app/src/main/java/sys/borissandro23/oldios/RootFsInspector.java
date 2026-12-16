@@ -323,11 +323,9 @@ public final class RootFsInspector {
             MachORecord record = parseMachOSlice(in, 0, in.length(), path);
             if (record != null) {
                 counts.machO++;
-                int cpu = architectureCpu(record.architecture);
-                if (cpu != 0) {
-                    int subtype = readIntBEAt(in, 8);
-                    countCpu(cpu, subtype, counts);
-                }
+                int cpu = readIntAt(in, 4, raw == 0xcefaedfe || raw == 0xcffaedfe);
+                int subtype = readIntAt(in, 8, raw == 0xcefaedfe || raw == 0xcffaedfe);
+                countCpu(cpu, subtype, counts);
                 counts.records.add(record);
             }
         } catch (Exception e) {
@@ -395,6 +393,7 @@ public final class RootFsInspector {
     private static String readCString(RandomAccessFile in, long start, long end) throws IOException {
         if (start < 0 || start >= end || end - start > 65536) return "";
         StringBuilder b = new StringBuilder();
+        in.seek(start);
         for (long p = start; p < end && b.length() < 4096; p++) {
             int v = in.read();
             if (v < 0) break;
@@ -405,6 +404,7 @@ public final class RootFsInspector {
     }
 
     private static int readIntAt(RandomAccessFile in, long p, boolean little) throws IOException {
+        in.seek(p);
         int a=in.read(), b=in.read(), c=in.read(), d=in.read();
         if ((a|b|c|d) < 0) throw new IOException("EOF");
         return little ? (d<<24)|(c<<16)|(b<<8)|a : (a<<24)|(b<<16)|(c<<8)|d;
@@ -432,12 +432,6 @@ public final class RootFsInspector {
         if (cpu == 0x01000007) return "x86_64";
         return "CPU 0x" + Integer.toHexString(cpu);
     }
-    private static int architectureCpu(String arch) {
-        if (arch.startsWith("ARM")) return arch.equals("ARM64") ? 0x0100000c : 12;
-        if (arch.equals("x86")) return 7;
-        if (arch.equals("x86_64")) return 0x01000007;
-        return 0;
-    }
     private static String fileTypeName(int t) {
         switch(t) {
             case 1: return "MH_OBJECT";
@@ -446,10 +440,6 @@ public final class RootFsInspector {
             case 8: return "MH_BUNDLE";
             default: return "MH_FILETYPE_" + t;
         }
-    }
-    private static String cpuNameFallback(int cpu) { return "CPU 0x" + Integer.toHexString(cpu); }
-    private static String readCStringAt(RandomAccessFile in, long p, long end) throws IOException {
-        return readCString(in,p,end);
     }
 
     private static void countCpu(int cpu, int subtype, Counts c) {
