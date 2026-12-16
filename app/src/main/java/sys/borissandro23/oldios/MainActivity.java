@@ -48,6 +48,8 @@ public class MainActivity extends Activity {
     private File downloadedIpsw;
     private String screen = "home";
     private String lastKernelReport = "";
+    private String lastReportText = "";
+    private Button reportCopyButton;
 
     private final int BG = 0xFF10141D;
     private final int CARD = 0xFF1C2431;
@@ -247,8 +249,7 @@ public class MainActivity extends Activity {
         button(c, "Выбрать Mach-O файл", v -> chooseMachO());
         kernelCopyButton = button(c, "Скопировать отчёт", v -> copyKernelReport());
         kernelCopyButton.setEnabled(!lastKernelReport.isEmpty());
-        button(c, "Проверить dylib зависимости", v -> chooseDylibs());
-        status = text(lastKernelReport.isEmpty()
+        button(c, "Проверить dylib зависимости", v -> chooseDylibs());        status = text(lastKernelReport.isEmpty()
             ? "Код приложения iOS на этом этапе не запускается."
             : lastKernelReport, 14, MUTED, false);
         c.addView(status);
@@ -313,11 +314,25 @@ public class MainActivity extends Activity {
         actions.addView(progress, new LinearLayout.LayoutParams(-1, dp(8)));
         status = text("Укажи идентификатор устройства и найди прошивку.", 14, MUTED, false);
         actions.addView(status);
+        reportCopyButton = button(actions, "Скопировать отчёт", v -> copyCurrentReport());
+        reportCopyButton.setEnabled(!lastReportText.isEmpty());
         addText(page, "Файл сохраняется в приватное хранилище приложения. Прошивка физического телефона не выполняется.", 13, MUTED, false);
     }
 
     private void setStatus(String value) {
-        runOnUiThread(() -> { if (status != null) status.setText(value); });
+        lastReportText = value == null ? "" : value;
+        runOnUiThread(() -> {
+            if (status != null) status.setText(value);
+            if (reportCopyButton != null) reportCopyButton.setEnabled(!lastReportText.isEmpty());
+        });
+    }
+
+    private void copyCurrentReport() {
+        if (lastReportText.isEmpty()) return;
+        android.content.ClipboardManager clipboard =
+            (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+        clipboard.setPrimaryClip(android.content.ClipData.newPlainText("OldiOS-Android report", lastReportText));
+        android.widget.Toast.makeText(this, "Отчёт скопирован", android.widget.Toast.LENGTH_SHORT).show();
     }
 
     private void findFirmwares() {
@@ -497,8 +512,7 @@ public class MainActivity extends Activity {
 
     private void inspectEncryptedRootHeader() {
         File root = new File(getFilesDir(), "firmware/extracted/048-2613-005.dmg");
-        if (!root.isFile()) {
-            setStatus("Сначала распакуй IPSW. Нужен файл 048-2613-005.dmg.");
+        if (!root.isFile()) {            setStatus("Сначала распакуй IPSW. Нужен файл 048-2613-005.dmg.");
             return;
         }
         worker.execute(() -> {
