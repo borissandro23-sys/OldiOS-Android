@@ -51,6 +51,17 @@ public final class RootFsInspector {
         String error = "";
     }
 
+    private static final class ExecutableAudit {
+        String name;
+        String requestedPath;
+        String resolvedPath = "";
+        String result;
+        String magic = "";
+        String architecture = "";
+        String fileType = "";
+        long size;
+    }
+
     private static final class Counts {
         long files;
         long directories;
@@ -140,12 +151,39 @@ public final class RootFsInspector {
             (foundBoot.isEmpty() ? "FAIL" : "WARNING");
         checks.add(new Check("Boot components", bootStatus, bootDetail));
 
+        String[][] executableTargets = {
+            {"launchd", "sbin/launchd"},
+            {"dyld", "usr/lib/dyld"},
+            {"SpringBoard", "System/Library/CoreServices/SpringBoard.app/SpringBoard"}
+        };
+        List<ExecutableAudit> executableAudits = new ArrayList<>();
+        int validExecutables = 0;
+        for (String[] target : executableTargets) {
+            ExecutableAudit audit = auditExecutable(canonicalRoot, target[0], target[1], hfsLinks);
+            executableAudits.add(audit);
+            if ("MACH-O".equals(audit.result)) validExecutables++;
+        }
+        String executableStatus = validExecutables == executableTargets.length ? "OK" :
+            (validExecutables > 0 ? "WARNING" : "FAIL");
+        checks.add(new Check("Executable audit", executableStatus,
+            "Mach-O: " + validExecutables + "/" + executableTargets.length +
+            "; проверены launchd, dyld, SpringBoard"));
+
         StringBuilder report = new StringBuilder();
         report.append("ПРОВЕРКА ROOTFS iOS 6.1.3\n");
         report.append("Каталог: ").append(canonicalRoot.getAbsolutePath()).append("\n");
         report.append("Файлов: ").append(counts.files).append("; папок: ").append(counts.directories).append("\n");
         report.append("Mach-O: ").append(counts.machO).append("; ARM: ").append(counts.arm).append("\n");
         report.append("HFS symbolic links in manifest: ").append(counts.symlinks).append("\\n\\n");
+        report.append("EXECUTABLE AUDIT\\n");
+        for (ExecutableAudit a : executableAudits) {
+            report.append("- ").append(a.name).append(": ").append(a.result).append("\\n");
+            report.append("  Requested: ").append(a.requestedPath).append("\\n");
+            report.append("  Resolved: ").append(a.resolvedPath.isEmpty() ? "нет" : a.resolvedPath).append("\\n");
+            report.append("  Size: ").append(a.size).append(" bytes; magic: ").append(a.magic).append("\\n");
+            if (!a.architecture.isEmpty()) report.append("  ").append(a.architecture).append("; ").append(a.fileType).append("\\n");
+        }
+        report.append("\\n");
         report.append("MACH-O INVENTORY / LOAD COMMANDS\\n");
         if (counts.records.isEmpty()) report.append("Mach-O headers not parsed.\\n");
         for (MachORecord m : counts.records) {
@@ -167,6 +205,41 @@ public final class RootFsInspector {
         report.append("права доступа не восстанавливаются. HFS-ссылки разрешаются виртуально по manifest, реальные ссылки Android не создаются. Наличие файла не доказывает, ");
         report.append("что он является исполняемым или что его зависимости совместимы с Android.");
         return new Result(checks, report.toString());
+    }
+
+    private static ExecutableAudit auditExecutable(File root, String name, String relative,
+                                                       Map<String, String> links) {
+        ExecutableAudit a = new ExecutableAudit();
+        a.name = name;
+        a.requestedPath = relative;
+        File file = resolveHfsPath(root, relative, links);
+        if (file == null || !file.isFile()) {
+            a.result = "MISSING";
+            return a;
+        }
+        try {
+            a.resolvedPath = root.toURI().relativize(file.toURI()).getPath();
+            a.size = file.length();
+            if (a.size < 4) {
+                a.result = a.size == 0 ? "EMPTY" : "TOO_SHORT";
+                return a;
+            }
+            try (RandomAccessFile in = new RandomAccessFile(file, "r")) {
+                int magic = readIntBEAt(in, 0);
+                a.magic = String.format(Locale.US, "0x%08X", magic);
+                MachORecord parsed = parseMachOSlice(in, 0, in.length(), a.resolvedPath);
+                if (parsed == null) {
+                    a.result = "NOT_MACH_O";
+                    return a;
+                }
+                a.result = parsed.error.isEmpty() ? "MACH-O" : "MACH-O_HEADER_WARNING";
+                a.architecture = parsed.architecture;
+                a.fileType = parsed.fileType;
+            }
+        } catch (Exception e) {
+            a.result = "READ_ERROR: " + e.getClass().getSimpleName();
+        }
+        return a;
     }
 
     private static File frameworkBinary(File root, String relative, Map<String, String> links) {
