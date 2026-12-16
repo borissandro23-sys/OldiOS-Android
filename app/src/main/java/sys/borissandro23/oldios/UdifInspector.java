@@ -588,6 +588,7 @@ public final class UdifInspector {
             long firstLeafBackward = -1;
             long lastLeafForward = -1;
             String chainError = "";
+            boolean chainTerminatedAtLast = false;
             while (current != 0) {
                 if (current >= totalNodes) {
                     chainError = "Ссылка ведёт за пределы B-tree: " + current;
@@ -650,6 +651,8 @@ public final class UdifInspector {
                     if (current != lastLeaf) {
                         chainError = "Цепочка завершилась на узле " + current +
                             ", но header указывает последний leaf " + lastLeaf + ".";
+                    } else {
+                        chainTerminatedAtLast = true;
                     }
                     break;
                 }
@@ -660,8 +663,7 @@ public final class UdifInspector {
                 previous = current;
                 current = forward;
             }
-            boolean reachedLast = chainError.isEmpty() && current == 0 &&
-                visitedCount > 0 && previous == lastLeaf;
+            boolean reachedLast = chainError.isEmpty() && chainTerminatedAtLast && visitedCount > 0;
             StringBuilder report = new StringBuilder("ПРОВЕРКА CATALOG LEAF-ЦЕПОЧКИ\\n");
             report.append("Размер Catalog fork: ").append(logicalSize).append(" байт\\n")
                 .append("Размер узла: ").append(nodeSize).append(" байт\\n")
