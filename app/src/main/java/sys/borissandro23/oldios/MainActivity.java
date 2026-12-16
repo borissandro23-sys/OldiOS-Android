@@ -743,11 +743,11 @@ public class MainActivity extends Activity {
         setStatus(fullDiagnosticReport + "Подготовка проверок…");
         worker.execute(() -> {
             String[][] checks = {
-                {"1/6 · UDIF / RootFS и BLKX", "UDIF / BLKX"},
-                {"2/6 · HFSX", "HFSX"},
-                {"3/6 · Catalog B-tree", "Catalog B-tree"},
-                {"4/6 · Leaf-цепочка Catalog", "Leaf-цепочка Catalog"},
-                {"5/6 · Разбор записей Catalog", "Catalog records"}
+                {"1–2/6 · UDIF / RootFS + BLKX", "UDIF / RootFS + BLKX"},
+                {"3/6 · HFSX", "HFSX"},
+                {"4/6 · Catalog B-tree", "Catalog B-tree"},
+                {"5/6 · Leaf-цепочка Catalog", "Leaf-цепочка Catalog"},
+                {"6/6 · Разбор записей Catalog", "Catalog records"}
             };
             String[] results = new String[checks.length];
             boolean failed = false;
