@@ -108,11 +108,13 @@ public final class UdifInspector {
         parser.setFeature(XmlPullParser.FEATURE_PROCESS_DOCDECL, false);
         parser.setInput(new ByteArrayInputStream(xml), StandardCharsets.UTF_8.name());
 
-        String pendingKey = null;
-        String partitionName = null;
         boolean waitingForBlkxArray = false;
         boolean inBlkxArray = false;
         int arrayDepth = -1;
+        int dictDepth = -1;
+        String pendingKey = null;
+        String partitionName = null;
+        String encodedData = null;
 
         int event = parser.getEventType();
         while (event != XmlPullParser.END_DOCUMENT) {
@@ -123,36 +125,54 @@ public final class UdifInspector {
                     if ("blkx".equals(key)) {
                         waitingForBlkxArray = true;
                         pendingKey = null;
-                    } else {
+                    } else if (dictDepth >= 0) {
                         pendingKey = key;
                     }
                 } else if ("array".equals(tag) && waitingForBlkxArray) {
                     inBlkxArray = true;
                     arrayDepth = parser.getDepth();
                     waitingForBlkxArray = false;
-                } else if (inBlkxArray && parser.getDepth() > arrayDepth &&
-                           "string".equals(tag) && "Name".equals(pendingKey)) {
-                    partitionName = parser.nextText();
+                } else if (inBlkxArray && "dict".equals(tag) &&
+                           parser.getDepth() == arrayDepth + 1) {
+                    dictDepth = parser.getDepth();
                     pendingKey = null;
-                } else if (inBlkxArray && parser.getDepth() > arrayDepth &&
-                           "data".equals(tag) && "Data".equals(pendingKey)) {
-                    String encoded = parser.nextText();
-                    pendingKey = null;
-                    try {
-                        byte[] mish = Base64.decode(encoded, Base64.DEFAULT);
-                        result.add(parseMish(mish, partitionName, dataForkLength, totalSectors));
-                    } catch (IllegalArgumentException e) {
-                        Partition bad = new Partition();
-                        bad.name = partitionName == null ? "unnamed" : partitionName;
-                        bad.error = "BLKX Data не является корректным Base64";
-                        result.add(bad);
-                    }
                     partitionName = null;
+                    encodedData = null;
+                } else if (dictDepth >= 0 && parser.getDepth() == dictDepth + 1) {
+                    if ("string".equals(tag) && "Name".equals(pendingKey)) {
+                        partitionName = parser.nextText();
+                        pendingKey = null;
+                    } else if ("data".equals(tag) && "Data".equals(pendingKey)) {
+                        encodedData = parser.nextText();
+                        pendingKey = null;
+                    } else if (("integer".equals(tag) || "string".equals(tag)) &&
+                               pendingKey != null) {
+                        parser.nextText();
+                        pendingKey = null;
+                    }
                 }
-            } else if (event == XmlPullParser.END_TAG && "array".equals(parser.getName()) &&
-                       inBlkxArray && parser.getDepth() == arrayDepth) {
-                inBlkxArray = false;
-                arrayDepth = -1;
+            } else if (event == XmlPullParser.END_TAG) {
+                if ("dict".equals(parser.getName()) && dictDepth == parser.getDepth()) {
+                    if (encodedData != null) {
+                        try {
+                            byte[] mish = Base64.decode(encodedData, Base64.DEFAULT);
+                            result.add(parseMish(mish, partitionName, dataForkLength, totalSectors));
+                        } catch (IllegalArgumentException e) {
+                            Partition bad = new Partition();
+                            bad.name = partitionName == null ? "unnamed" : partitionName;
+                            bad.error = "BLKX Data не является корректным Base64";
+                            result.add(bad);
+                        }
+                    }
+                    dictDepth = -1;
+                    pendingKey = null;
+                    partitionName = null;
+                    encodedData = null;
+                } else if ("array".equals(parser.getName()) && inBlkxArray &&
+                           parser.getDepth() == arrayDepth) {
+                    inBlkxArray = false;
+                    arrayDepth = -1;
+                }
             }
             event = parser.next();
         }
@@ -210,9 +230,22 @@ public final class UdifInspector {
                 }
             }
 
-            if (type == 0 || type == 2) p.zeroRuns++;
-            else if (type == 1) p.rawRuns++;
-            else p.compressedRuns++;
+            if (type == 0 || type == 2) {
+                p.zeroRuns++;
+            } else if (type == 1) {
+                if (sectors > Long.MAX_VALUE / 512 || compressedLength != sectors * 512) {
+                    p.error = "RAW run " + i + " имеет несогласованный размер";
+                    return p;
+                }
+                p.rawRuns++;
+            } else if (type == 0x80000004L || type == 0x80000005L ||
+                       type == 0x80000006L || type == 0x80000007L ||
+                       type == 0x80000008L) {
+                p.compressedRuns++;
+            } else {
+                p.error = "неизвестный тип BLKX run " + String.format(java.util.Locale.US, "0x%08X", type);
+                return p;
+            }
         }
         p.valid = true;
         return p;
