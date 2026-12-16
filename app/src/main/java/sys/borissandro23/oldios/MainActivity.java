@@ -58,6 +58,10 @@ public class MainActivity extends Activity {
     private volatile boolean hfsxExtractionRunning = false;
     private volatile boolean cancelHfsxExtraction = false;
     private volatile String lastHfsxExtractionReport = "";
+    private volatile boolean rootFsInspectionRunning = false;
+    private volatile String lastRootFsReport = "";
+    private LinearLayout rootFsRows;
+    private Button rootFsCopyButton;
 
     private final int BG = 0xFF10141D;
     private final int CARD = 0xFF1C2431;
@@ -233,6 +237,12 @@ public class MainActivity extends Activity {
             button(actions, "Извлечь HFSX (файлы и папки)", v -> extractHfsxRootDmg());
             button(actions, "Остановить извлечение", v -> requestStopHfsxExtraction());
             button(actions, "Скопировать отчёт извлечения", v -> copyHfsxExtractionReport());
+            button(actions, "Проверить извлечённый RootFS", v -> runRootFsInspection());
+            rootFsRows = new LinearLayout(this);
+            rootFsRows.setOrientation(LinearLayout.VERTICAL);
+            actions.addView(rootFsRows);
+            rootFsCopyButton = button(actions, "Скопировать отчёт RootFS", v -> copyRootFsReport());
+            rootFsCopyButton.setEnabled(!lastRootFsReport.isEmpty());
             progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
             progress.setMax(1000);
             actions.addView(progress, new LinearLayout.LayoutParams(-1, dp(8)));
@@ -983,6 +993,69 @@ public class MainActivity extends Activity {
         clipboard.setPrimaryClip(android.content.ClipData.newPlainText(
             "OldiOS-Android HFSX extraction", lastHfsxExtractionReport));
         android.widget.Toast.makeText(this, "Отчёт извлечения скопирован", android.widget.Toast.LENGTH_SHORT).show();
+    }
+
+    private void runRootFsInspection() {
+        if (rootFsInspectionRunning) {
+            setStatus("Проверка RootFS уже выполняется.");
+            return;
+        }
+        File root = new File(getFilesDir(), "firmware/rootfs-extracted");
+        if (!root.isDirectory()) {
+            setStatus("Сначала выполни извлечение HFSX RootFS.");
+            return;
+        }
+        rootFsInspectionRunning = true;
+        lastRootFsReport = "";
+        if (rootFsCopyButton != null) rootFsCopyButton.setEnabled(false);
+        if (rootFsRows != null) {
+            rootFsRows.removeAllViews();
+            addText(rootFsRows, "Сканирую файлы, каталоги и заголовки Mach-O…", 13, MUTED, false);
+        }
+        worker.execute(() -> {
+            try {
+                RootFsInspector.Result result = RootFsInspector.inspect(root);
+                lastRootFsReport = result.report;
+                runOnUiThread(() -> {
+                    if (rootFsRows != null) {
+                        rootFsRows.removeAllViews();
+                        for (RootFsInspector.Check check : result.checks) {
+                            int color = "OK".equals(check.status) ? GREEN :
+                                ("WARNING".equals(check.status) ? AMBER : RED);
+                            addText(rootFsRows, ("OK".equals(check.status) ? "✓ " :
+                                ("WARNING".equals(check.status) ? "! " : "✕ ")) +
+                                check.name + " · " + check.detail, 13, color, false);
+                        }
+                    }
+                    if (rootFsCopyButton != null) rootFsCopyButton.setEnabled(true);
+                    setStatus(result.report);
+                });
+            } catch (Exception e) {
+                lastRootFsReport = "ОШИБКА ПРОВЕРКИ ROOTFS\\n" + e.getMessage();
+                runOnUiThread(() -> {
+                    if (rootFsRows != null) {
+                        rootFsRows.removeAllViews();
+                        addText(rootFsRows, "✕ Проверка RootFS не завершена", 13, RED, false);
+                    }
+                    if (rootFsCopyButton != null) rootFsCopyButton.setEnabled(true);
+                    setStatus(lastRootFsReport);
+                });
+            } finally {
+                rootFsInspectionRunning = false;
+            }
+        });
+    }
+
+    private void copyRootFsReport() {
+        if (lastRootFsReport == null || lastRootFsReport.isEmpty()) {
+            android.widget.Toast.makeText(this, "Отчёт RootFS пока пуст", android.widget.Toast.LENGTH_SHORT).show();
+            return;
+        }
+        android.content.ClipboardManager clipboard =
+            (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+        clipboard.setPrimaryClip(android.content.ClipData.newPlainText(
+            "OldiOS-Android RootFS inspection", lastRootFsReport));
+        android.widget.Toast.makeText(this, "Отчёт RootFS скопирован", android.widget.Toast.LENGTH_SHORT).show();
     }
 
     private void inspectDecryptedRootDmg() {
