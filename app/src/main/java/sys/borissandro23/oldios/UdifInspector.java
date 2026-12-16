@@ -25,11 +25,11 @@ public final class UdifInspector {
 
     private UdifInspector() {}
 
-    private static final class Run {
+    static final class Run {
         long type, sectorStart, sectors, compressedOffset, compressedLength;
     }
 
-    private static final class Partition {
+    static final class Partition {
         long dataStart;
         final List<Run> runs = new ArrayList<>();
         String name = "unnamed";
@@ -123,7 +123,7 @@ public final class UdifInspector {
         }
     }
 
-    private static List<Partition> parsePartitions(byte[] xml, long dataForkLength,
+    static List<Partition> parsePartitions(byte[] xml, long dataForkLength,
                                                     long totalSectors) throws Exception {
         List<Partition> result = new ArrayList<>();
         XmlPullParser parser = Xml.newPullParser();
@@ -922,7 +922,7 @@ public final class UdifInspector {
     }
 
     /** Reads a byte range from the logical HFSX volume, decoding its BLKX run. */
-    private static byte[] readVolumeRange(RandomAccessFile in, Partition volume,
+    static byte[] readVolumeRange(RandomAccessFile in, Partition volume,
                                           long dataForkLength, long offset, int length) throws Exception {
         if (offset < 0 || length < 0 ||
             offset > volume.sectorCount * 512L ||
@@ -989,11 +989,11 @@ public final class UdifInspector {
         return result;
     }
 
-    private static int u16(byte[] b, int p) {
+    static int u16(byte[] b, int p) {
         return ((b[p] & 255) << 8) | (b[p + 1] & 255);
     }
 
-    private static boolean range(long offset, long size, long limit) {
+    static boolean range(long offset, long size, long limit) {
         return offset >= 0 && size >= 0 && offset <= limit && size <= limit - offset;
     }
 
@@ -1004,12 +1004,12 @@ public final class UdifInspector {
         return true;
     }
 
-    private static long u32(byte[] b, int p) {
+    static long u32(byte[] b, int p) {
         return ((long) (b[p] & 255) << 24) | ((long) (b[p + 1] & 255) << 16) |
             ((long) (b[p + 2] & 255) << 8) | (long) (b[p + 3] & 255);
     }
 
-    private static long u64(byte[] b, int p) {
+    static long u64(byte[] b, int p) {
         long hi = u32(b, p);
         long lo = u32(b, p + 4);
         if ((hi & 0x80000000L) != 0) return -1;
