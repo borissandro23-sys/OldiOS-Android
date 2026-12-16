@@ -476,6 +476,7 @@ public final class HfsxExtractor {
             }
 
             int symlinkCount = writeSymlinkManifest(staging, catalog.files);
+            int hardLinkAuditCount = writeHardLinkAudit(staging, catalog.files);
 
             // Keep the previous extraction until the new tree is completely ready.
             if (backup.exists() && !deleteRecursively(backup))
@@ -583,6 +584,34 @@ public final class HfsxExtractor {
         return catalog;
     }
 
+    private static String fourCC(byte[] bytes, int offset) {
+        StringBuilder value = new StringBuilder(4);
+        for (int i = 0; i < 4; i++) {
+            int c = bytes[offset + i] & 255;
+            value.append(c >= 32 && c <= 126 ? (char) c : '.');
+        }
+        return value.toString();
+    }
+
+    private static int writeHardLinkAudit(File staging, List<FileEntry> files) throws Exception {
+        File manifest = new File(staging, ".oldios-hardlink-audit.tsv");
+        int count = 0;
+        try (FileOutputStream output = new FileOutputStream(manifest)) {
+            output.write("path_b64\\tcnid\\tparent_cnid\\tsize\\tblocks\\tmode\\towner\\tgroup\\tadmin\\towner_flags\\tspecial\\tfinder_type\\tfinder_creator\\n".getBytes(StandardCharsets.US_ASCII));
+            for (FileEntry file : files) {
+                boolean inodeName = file.name.startsWith("iNode");
+                boolean privatePath = file.relativePath.contains(".HFS+ Private Directory Data");
+                if (file.dataFork.logicalSize != 0 && !inodeName && !privatePath) continue;
+                String path64 = android.util.Base64.encodeToString(file.relativePath.getBytes(StandardCharsets.UTF_8), android.util.Base64.NO_WRAP);
+                String line = path64 + "\\t" + file.id + "\\t" + file.parentId + "\\t" + file.dataFork.logicalSize + "\\t" + file.dataFork.totalBlocks + "\\t" + String.format(Locale.US, "0x%04X", file.fileMode) + "\\t" + file.ownerId + "\\t" + file.groupId + "\\t" + file.adminFlags + "\\t" + file.ownerFlags + "\\t" + file.special + "\\t" + file.finderType + "\\t" + file.finderCreator + "\\n";
+                output.write(line.getBytes(StandardCharsets.UTF_8));
+                count++;
+            }
+            output.flush();
+            output.getFD().sync();
+        }
+        return count;
+    }
     private static long countSymlinks(List<FileEntry> files) {
         long count = 0;
         for (FileEntry file : files) if (file.isSymlink()) count++;
