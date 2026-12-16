@@ -774,6 +774,7 @@ public final class UdifInspector {
 
             long folderCount = 0, fileCount = 0, folderThreadCount = 0, fileThreadCount = 0;
             long unknownCount = 0, parsedCount = 0, malformedCount = 0;
+            long privateDataFolderId = -1, privateDataValence = -1;
             long current = firstLeaf, previous = 0;
             boolean[] visited = new boolean[(int) totalNodes];
             List<String> samples = new ArrayList<>();
@@ -834,6 +835,10 @@ public final class UdifInspector {
                     if (recordType == 1) {
                         if (payloadLength < 88) { malformedCount++; parseError = "Укороченная Folder record"; break; }
                         folderCount++;
+                        if (name.contains("HFS+ Private Data")) {
+                            privateDataFolderId = u32(catalog, base + dataStart + 8);
+                            privateDataValence = u32(catalog, base + dataStart + 4);
+                        }
                     } else if (recordType == 2) {
                         if (payloadLength < 248) { malformedCount++; parseError = "Укороченная File record"; break; }
                         fileCount++;
@@ -878,6 +883,14 @@ public final class UdifInspector {
                 .append("Thread записей файлов: ").append(fileThreadCount).append('\n')
                 .append("Неизвестные типы: ").append(unknownCount).append('\n')
                 .append("Повреждённые записи: ").append(malformedCount).append('\n');
+            if (privateDataFolderId >= 0) {
+                report.append("HFS+ Private Data: folderID=").append(privateDataFolderId)
+                    .append(", дочерних записей по Folder record: ").append(privateDataValence)
+                    .append(privateDataValence == 0 ? " (папка пустая)" : " (папка содержит элементы)")
+                    .append('\n');
+            } else {
+                report.append("HFS+ Private Data: запись папки не найдена или имя требует проверки декодирования.\n");
+            }
             if (!samples.isEmpty()) {
                 report.append("\nПримеры записей:\n");
                 for (String sample : samples) report.append("  ").append(sample).append('\n');
