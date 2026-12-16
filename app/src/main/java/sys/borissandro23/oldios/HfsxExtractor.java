@@ -1,0 +1,958 @@
+package sys.borissandro23.oldios;
+
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.RandomAccessFile;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.zip.InflaterInputStream;
+
+/**
+ * Read-only HFSX data-fork extractor.
+ *
+ * It reads the UDIF/BLKX stream directly, resolves catalog and file extents,
+ * and writes files into an isolated staging directory before publishing it.
+ */
+public final class HfsxExtractor {
+    private static final long KOLY_SIZE = 512L;
+    private static final int XML_LIMIT = 16 * 1024 * 1024;
+    private static final long MAX_TREE_BYTES = 64L * 1024 * 1024;
+    private static final int IO_BUFFER_SIZE = 256 * 1024;
+    private static final long MIN_FREE_RESERVE = 64L * 1024 * 1024;
+    private static final long MAX_ZLIB_RUN_BYTES = 32L * 1024 * 1024;
+
+    private HfsxExtractor() {}
+
+    public interface ProgressListener {
+        /** Return false to cancel the extraction. */
+        boolean onProgress(long completedFiles, long totalFiles,
+                           long writtenBytes, long totalBytes, String currentPath);
+    }
+
+    private static final class Extent {
+        final long startBlock;
+        final long blockCount;
+        Extent(long startBlock, long blockCount) {
+            this.startBlock = startBlock;
+            this.blockCount = blockCount;
+        }
+    }
+
+    private static final class Fork {
+        final long logicalSize;
+        final long totalBlocks;
+        final List<Extent> inlineExtents;
+        Fork(long logicalSize, long totalBlocks, List<Extent> extents) {
+            this.logicalSize = logicalSize;
+            this.totalBlocks = totalBlocks;
+            this.inlineExtents = extents;
+        }
+    }
+
+    private static final class Folder {
+        final long id;
+        final long parentId;
+        final String name;
+        String relativePath;
+        Folder(long id, long parentId, String name) {
+            this.id = id;
+            this.parentId = parentId;
+            this.name = name;
+        }
+    }
+
+    private static final class FileEntry {
+        final long id;
+        final long parentId;
+        final String name;
+        final Fork dataFork;
+        String relativePath;
+        List<Extent> resolvedExtents;
+        FileEntry(long id, long parentId, String name, Fork dataFork) {
+            this.id = id;
+            this.parentId = parentId;
+            this.name = name;
+            this.dataFork = dataFork;
+        }
+    }
+
+    private static final class ExtentKey {
+        final long fileId;
+        final int forkType;
+        final long startBlock;
+        ExtentKey(long fileId, int forkType, long startBlock) {
+            this.fileId = fileId;
+            this.forkType = forkType;
+            this.startBlock = startBlock;
+        }
+        @Override public boolean equals(Object other) {
+            if (!(other instanceof ExtentKey)) return false;
+            ExtentKey key = (ExtentKey) other;
+            return fileId == key.fileId && forkType == key.forkType &&
+                startBlock == key.startBlock;
+        }
+        @Override public int hashCode() {
+            long value = fileId * 31L + forkType;
+            value = value * 31L + startBlock;
+            return (int) (value ^ (value >>> 32));
+        }
+    }
+
+    private static final class Catalog {
+        final Map<Long, Folder> folders = new HashMap<>();
+        final List<FileEntry> files = new ArrayList<>();
+        long parsedRecords;
+        long unknownRecords;
+    }
+
+    private interface RecordVisitor {
+        void visit(byte[] tree, int start, int end) throws Exception;
+    }
+
+    private static final class ProgressState {
+        final ProgressListener listener;
+        final long totalFiles;
+        final long totalBytes;
+        long completedFiles;
+        long writtenBytes;
+        String currentPath = "";
+        ProgressState(ProgressListener listener, long totalFiles, long totalBytes) {
+            this.listener = listener;
+            this.totalFiles = totalFiles;
+            this.totalBytes = totalBytes;
+        }
+        void update() throws IOException {
+            if (listener != null && !listener.onProgress(completedFiles, totalFiles,
+                    writtenBytes, totalBytes, currentPath)) {
+                throw new IOException("Извлечение остановлено пользователем.");
+            }
+        }
+    }
+
+    /** Reads virtual HFSX byte ranges and caches the most recently inflated BLKX run. */
+    private static final class VolumeReader {
+        final RandomAccessFile input;
+        final UdifInspector.Partition partition;
+        final long dataForkLength;
+        final long volumeBytes;
+        private UdifInspector.Run cachedRun;
+        private byte[] cachedInflated;
+
+        VolumeReader(RandomAccessFile input, UdifInspector.Partition partition,
+                     long dataForkLength) throws Exception {
+            this.input = input;
+            this.partition = partition;
+            this.dataForkLength = dataForkLength;
+            if (partition.sectorCount > Long.MAX_VALUE / 512L)
+                throw new IOException("Размер HFSX-раздела переполняет адресное пространство.");
+            this.volumeBytes = partition.sectorCount * 512L;
+            long previousEnd = 0;
+            for (UdifInspector.Run run : partition.runs) {
+                if (run.sectors <= 0) continue;
+                if (run.sectorStart < previousEnd ||
+                    run.sectorStart > Long.MAX_VALUE - run.sectors) {
+                    throw new IOException("BLKX runs не упорядочены или пересекаются.");
+                }
+                previousEnd = run.sectorStart + run.sectors;
+            }
+        }
+
+        byte[] readBytes(long offset, int length) throws Exception {
+            if (length < 0) throw new IOException("Отрицательная длина чтения.");
+            byte[] result = new byte[length];
+            read(offset, result, 0, length);
+            return result;
+        }
+
+        void read(long offset, byte[] destination, int destinationOffset, int length)
+                throws Exception {
+            if (offset < 0 || length < 0 || destinationOffset < 0 ||
+                destinationOffset > destination.length - length ||
+                offset > volumeBytes || length > volumeBytes - offset) {
+                throw new IOException("Чтение выходит за границы виртуального HFSX-раздела.");
+            }
+            long position = offset;
+            int outputOffset = destinationOffset;
+            int remaining = length;
+            while (remaining > 0) {
+                long sector = position / 512L;
+                int withinSector = (int) (position % 512L);
+                UdifInspector.Run run = findRun(sector);
+                if (run == null) throw new IOException("Для сектора " + sector + " отсутствует BLKX run.");
+                long runBytes = checkedMultiply(run.sectors, 512L, "Размер BLKX run");
+                long runOffset = checkedAdd(checkedMultiply(sector - run.sectorStart, 512L,
+                    "Смещение BLKX run"), withinSector, "Смещение BLKX run");
+                long available = runBytes - runOffset;
+                if (available <= 0) throw new IOException("Пустой участок BLKX run.");
+                int amount = (int) Math.min((long) remaining, available);
+
+                if (run.type == 0L || run.type == 2L) {
+                    Arrays.fill(destination, outputOffset, outputOffset + amount, (byte) 0);
+                } else if (run.type == 1L) {
+                    long absolute = checkedAdd(partition.dataStart,
+                        checkedAdd(run.compressedOffset, runOffset, "RAW offset"), "RAW offset");
+                    if (!UdifInspector.range(absolute, amount, dataForkLength))
+                        throw new IOException("RAW run выходит за границы data fork.");
+                    input.seek(absolute);
+                    input.readFully(destination, outputOffset, amount);
+                } else if (run.type == 0x80000005L) {
+                    byte[] expanded = inflate(run);
+                    if (runOffset > expanded.length || amount > expanded.length - runOffset)
+                        throw new IOException("Диапазон чтения выходит за распакованный ZLIB run.");
+                    System.arraycopy(expanded, (int) runOffset, destination, outputOffset, amount);
+                } else {
+                    throw new IOException("Неподдерживаемый тип BLKX run: " +
+                        String.format(Locale.US, "0x%08X", run.type));
+                }
+
+                position += amount;
+                outputOffset += amount;
+                remaining -= amount;
+            }
+        }
+
+        private UdifInspector.Run findRun(long sector) {
+            int low = 0;
+            int high = partition.runs.size() - 1;
+            while (low <= high) {
+                int middle = (low + high) >>> 1;
+                UdifInspector.Run run = partition.runs.get(middle);
+                if (sector < run.sectorStart) {
+                    high = middle - 1;
+                } else if (sector >= run.sectorStart + run.sectors) {
+                    low = middle + 1;
+                } else {
+                    return run;
+                }
+            }
+            return null;
+        }
+
+        private byte[] inflate(UdifInspector.Run run) throws Exception {
+            if (cachedRun == run && cachedInflated != null) return cachedInflated;
+            long expectedLong = checkedMultiply(run.sectors, 512L, "Размер ZLIB run");
+            if (expectedLong <= 0 || expectedLong > MAX_ZLIB_RUN_BYTES ||
+                run.compressedLength <= 0 || run.compressedLength > MAX_ZLIB_RUN_BYTES) {
+                throw new IOException("ZLIB run превышает лимит 32 МБ или имеет пустой размер.");
+            }
+            int expected = (int) expectedLong;
+            byte[] compressed = new byte[(int) run.compressedLength];
+            long absolute = checkedAdd(partition.dataStart, run.compressedOffset, "ZLIB offset");
+            if (!UdifInspector.range(absolute, compressed.length, dataForkLength))
+                throw new IOException("Сжатый ZLIB run выходит за границы data fork.");
+            input.seek(absolute);
+            input.readFully(compressed);
+
+            ByteArrayOutputStream output = new ByteArrayOutputStream(expected);
+            try (InflaterInputStream inflater =
+                     new InflaterInputStream(new ByteArrayInputStream(compressed))) {
+                byte[] buffer = new byte[16 * 1024];
+                int count;
+                int total = 0;
+                while ((count = inflater.read(buffer)) != -1) {
+                    total += count;
+                    if (total > expected)
+                        throw new IOException("ZLIB распаковал больше ожидаемого размера.");
+                    output.write(buffer, 0, count);
+                }
+                if (total != expected)
+                    throw new IOException("Размер ZLIB не совпал: " + total + " вместо " + expected);
+            }
+            cachedInflated = output.toByteArray();
+            cachedRun = run;
+            return cachedInflated;
+        }
+    }
+
+    public static String extract(File dmg, File destination, ProgressListener listener)
+            throws Exception {
+        if (dmg == null || !dmg.isFile())
+            throw new IOException("Расшифрованный DMG не найден.");
+        if (destination == null)
+            throw new IOException("Не задан каталог назначения.");
+
+        File parent = destination.getAbsoluteFile().getParentFile();
+        if (parent == null) throw new IOException("Не удалось определить родительский каталог.");
+        if (!parent.exists() && !parent.mkdirs())
+            throw new IOException("Не удалось создать каталог firmware.");
+
+        File staging = new File(parent, destination.getName() + ".extracting");
+        File backup = new File(parent, destination.getName() + ".previous");
+        boolean published = false;
+        deleteRecursively(staging);
+
+        try (RandomAccessFile input = new RandomAccessFile(dmg, "r")) {
+            long fileLength = dmg.length();
+            if (fileLength < KOLY_SIZE) throw new IOException("Файл короче UDIF trailer.");
+            input.seek(fileLength - KOLY_SIZE);
+            byte[] trailer = new byte[512];
+            input.readFully(trailer);
+            if (!ascii(trailer, 0, "koly"))
+                throw new IOException("Сигнатура koly отсутствует.");
+
+            long headerSize = UdifInspector.u32(trailer, 8);
+            long dataForkLength = UdifInspector.u64(trailer, 32);
+            long xmlOffset = UdifInspector.u64(trailer, 216);
+            long xmlLength = UdifInspector.u64(trailer, 224);
+            long totalSectors = UdifInspector.u64(trailer, 492);
+            if (headerSize != 512 || dataForkLength < 0 || totalSectors <= 0 ||
+                totalSectors > Long.MAX_VALUE / 512L ||
+                xmlLength <= 0 || xmlLength > XML_LIMIT ||
+                !UdifInspector.range(xmlOffset, xmlLength, fileLength - KOLY_SIZE)) {
+                throw new IOException("Некорректный UDIF trailer или XML plist.");
+            }
+
+            byte[] xml = new byte[(int) xmlLength];
+            input.seek(xmlOffset);
+            input.readFully(xml);
+            List<UdifInspector.Partition> partitions =
+                UdifInspector.parsePartitions(xml, dataForkLength, totalSectors);
+
+            UdifInspector.Partition volume = null;
+            for (UdifInspector.Partition candidate : partitions) {
+                if (candidate.name != null &&
+                    candidate.name.toLowerCase(Locale.US).contains("apple_hfsx")) {
+                    volume = candidate;
+                    break;
+                }
+            }
+            if (volume == null) throw new IOException("Раздел Apple_HFSX не найден.");
+            if (!volume.valid)
+                throw new IOException("BLKX повреждён: " + volume.error);
+
+            VolumeReader reader = new VolumeReader(input, volume, dataForkLength);
+            byte[] volumeHeader = reader.readBytes(1024L, 512);
+            String signature = new String(volumeHeader, 0, 2, StandardCharsets.US_ASCII);
+            if (!"HX".equals(signature) && !"H+".equals(signature))
+                throw new IOException("Сигнатура тома не HFSX/HFS+: " + signature);
+
+            long allocationBlockSize = UdifInspector.u32(volumeHeader, 40);
+            long totalAllocationBlocks = UdifInspector.u32(volumeHeader, 44);
+            if (allocationBlockSize < 512 || allocationBlockSize > 1024 * 1024 ||
+                (allocationBlockSize & (allocationBlockSize - 1)) != 0 ||
+                totalAllocationBlocks <= 0 ||
+                checkedMultiply(totalAllocationBlocks, allocationBlockSize,
+                    "Размер allocation area") > reader.volumeBytes) {
+                throw new IOException("Некорректная геометрия allocation-блоков HFSX.");
+            }
+
+            // The Extents Overflow file itself must be addressable by its eight inline extents.
+            Fork extentsFork = parseFork(volumeHeader, 192);
+            List<Extent> extentsFileMap = requireInlineCoverage(
+                extentsFork, allocationBlockSize, totalAllocationBlocks, "Extents Overflow file");
+            byte[] extentsTree = readForkBytes(reader, extentsFileMap, extentsFork,
+                allocationBlockSize, totalAllocationBlocks, MAX_TREE_BYTES, "Extents Overflow file");
+            Map<ExtentKey, List<Extent>> overflow = parseExtentsOverflow(extentsTree,
+                totalAllocationBlocks);
+
+            Fork catalogFork = parseFork(volumeHeader, 272);
+            List<Extent> catalogMap = resolveForkExtents(catalogFork, 4L, 0,
+                overflow, allocationBlockSize, totalAllocationBlocks, "Catalog file");
+            byte[] catalogTree = readForkBytes(reader, catalogMap, catalogFork,
+                allocationBlockSize, totalAllocationBlocks, MAX_TREE_BYTES, "Catalog file");
+            Catalog catalog = parseCatalog(catalogTree);
+
+            Folder rootFolder = catalog.folders.get(2L);
+            if (rootFolder == null)
+                throw new IOException("В Catalog отсутствует корневая папка CNID 2.");
+
+            Map<Long, String> folderPaths = new HashMap<>();
+            Map<String, Set<String>> usedNames = new HashMap<>();
+            folderPaths.put(2L, "");
+            for (Folder folder : catalog.folders.values()) {
+                resolveFolderPath(folder.id, catalog.folders, folderPaths, usedNames);
+            }
+
+            long totalDataBytes = 0;
+            long filesWithOverflow = 0;
+            for (FileEntry file : catalog.files) {
+                String parentPath = folderPaths.get(file.parentId);
+                if (parentPath == null)
+                    throw new IOException("У файла CNID " + file.id +
+                        " не найдена родительская папка " + file.parentId + ".");
+                String component = uniqueComponent(parentPath, file.name, file.id, usedNames);
+                file.relativePath = joinPath(parentPath, component);
+                file.resolvedExtents = resolveForkExtents(file.dataFork, file.id, 0,
+                    overflow, allocationBlockSize, totalAllocationBlocks,
+                    "Файл " + file.name + " (CNID " + file.id + ")");
+                if (file.dataFork.inlineExtents.size() < file.resolvedExtents.size())
+                    filesWithOverflow++;
+                totalDataBytes = checkedAdd(totalDataBytes, file.dataFork.logicalSize,
+                    "Суммарный размер файлов");
+            }
+
+            long reserve = Math.max(MIN_FREE_RESERVE, totalDataBytes / 40L);
+            long requiredSpace = checkedAdd(totalDataBytes, reserve, "Требуемое свободное место");
+            long availableSpace = parent.getUsableSpace();
+            if (availableSpace < requiredSpace) {
+                throw new IOException("Недостаточно свободного места для извлечения. " +
+                    "Нужно около " + formatBytes(requiredSpace) + ", доступно " +
+                    formatBytes(availableSpace) + ".");
+            }
+
+            if (staging.exists() && !deleteRecursively(staging))
+                throw new IOException("Не удалось очистить временный каталог извлечения.");
+            if (!staging.mkdirs())
+                throw new IOException("Не удалось создать временный каталог извлечения.");
+
+            List<Folder> orderedFolders = new ArrayList<>(catalog.folders.values());
+            Collections.sort(orderedFolders, new Comparator<Folder>() {
+                @Override public int compare(Folder a, Folder b) {
+                    int length = Integer.compare(
+                        a.relativePath == null ? 0 : a.relativePath.length(),
+                        b.relativePath == null ? 0 : b.relativePath.length());
+                    return length != 0 ? length : Long.compare(a.id, b.id);
+                }
+            });
+            long createdDirectories = 1;
+            for (Folder folder : orderedFolders) {
+                if (folder.id == 2L) continue;
+                File directory = safeChild(staging, folder.relativePath);
+                if (!directory.exists() && !directory.mkdirs())
+                    throw new IOException("Не удалось создать каталог: " + folder.relativePath);
+                if (!directory.isDirectory())
+                    throw new IOException("Путь каталога занят файлом: " + folder.relativePath);
+                createdDirectories++;
+            }
+
+            ProgressState progress = new ProgressState(listener, catalog.files.size(), totalDataBytes);
+            progress.update();
+            long emptyFiles = 0;
+            for (FileEntry file : catalog.files) {
+                File target = safeChild(staging, file.relativePath);
+                File targetParent = target.getParentFile();
+                if (targetParent == null || (!targetParent.exists() && !targetParent.mkdirs()))
+                    throw new IOException("Не удалось создать родительский каталог файла: " +
+                        file.relativePath);
+                if (!targetParent.isDirectory())
+                    throw new IOException("Родительский путь не является каталогом: " +
+                        file.relativePath);
+                if (target.exists())
+                    throw new IOException("Обнаружен конфликт имён при записи: " + file.relativePath);
+
+                File temporary = new File(targetParent, target.getName() + ".part");
+                if (temporary.exists() && !temporary.delete())
+                    throw new IOException("Не удалось удалить временный файл: " + temporary.getName());
+                progress.currentPath = file.relativePath;
+                try {
+                    writeFork(reader, file.resolvedExtents, file.dataFork,
+                        allocationBlockSize, totalAllocationBlocks, temporary, progress);
+                    if (!temporary.renameTo(target))
+                        throw new IOException("Не удалось опубликовать файл: " + file.relativePath);
+                } catch (Exception e) {
+                    temporary.delete();
+                    throw e;
+                }
+                if (file.dataFork.logicalSize == 0) emptyFiles++;
+                progress.completedFiles++;
+                progress.update();
+            }
+
+            // Keep the previous extraction until the new tree is completely ready.
+            if (backup.exists() && !deleteRecursively(backup))
+                throw new IOException("Не удалось удалить предыдущую резервную копию.");
+            boolean hadOld = destination.exists();
+            if (hadOld && !destination.renameTo(backup))
+                throw new IOException("Не удалось переместить предыдущий каталог извлечения.");
+            if (!staging.renameTo(destination)) {
+                if (hadOld) backup.renameTo(destination);
+                throw new IOException("Не удалось опубликовать новый каталог RootFS.");
+            }
+            published = true;
+            if (backup.exists()) deleteRecursively(backup);
+
+            StringBuilder report = new StringBuilder("ИЗВЛЕЧЕНИЕ HFSX ЗАВЕРШЕНО\n");
+            report.append("Источник: ").append(dmg.getName()).append('\n')
+                .append("Сигнатура тома: ").append(signature).append('\n')
+                .append("Размер allocation-блока: ").append(allocationBlockSize).append(" байт\n")
+                .append("Всего allocation-блоков: ").append(totalAllocationBlocks).append('\n')
+                .append("Папок в Catalog: ").append(catalog.folders.size()).append('\n')
+                .append("Создано каталогов: ").append(createdDirectories).append('\n')
+                .append("Файлов в Catalog: ").append(catalog.files.size()).append('\n')
+                .append("Извлечено файлов: ").append(progress.completedFiles).append('\n')
+                .append("Пустых файлов: ").append(emptyFiles).append('\n')
+                .append("Файлов с Extents Overflow: ").append(filesWithOverflow).append('\n')
+                .append("Записано data fork: ").append(progress.writtenBytes).append(" байт\n")
+                .append("Неизвестных Catalog records: ").append(catalog.unknownRecords).append('\n')
+                .append("Записи Catalog обработаны: ").append(catalog.parsedRecords).append('\n')
+                .append("Resource fork: не извлекался\n")
+                .append("Extended attributes и метаданные Finder: не извлекались\n")
+                .append("Каталог результата: ").append(destination.getAbsolutePath()).append('\n')
+                .append("Проверка записи: все data fork записаны с ожидаемой длиной.");
+            return report.toString();
+        } catch (Exception e) {
+            if (staging.exists()) deleteRecursively(staging);
+            if (e instanceof IOException) throw e;
+            throw new IOException("Ошибка извлечения HFSX: " + e.getMessage(), e);
+        } finally {
+            if (!published && staging.exists()) deleteRecursively(staging);
+        }
+    }
+
+    private static Catalog parseCatalog(byte[] tree) throws Exception {
+        Catalog catalog = new Catalog();
+        walkLeafRecords(tree, new RecordVisitor() {
+            @Override public void visit(byte[] bytes, int start, int end) throws Exception {
+                int keyLength = UdifInspector.u16(bytes, start);
+                int keyStart = start + 2;
+                if (keyLength < 6 || keyLength > end - keyStart)
+                    throw new IOException("Некорректная длина Catalog key.");
+                long parentId = UdifInspector.u32(bytes, keyStart);
+                int nameLength = UdifInspector.u16(bytes, keyStart + 4);
+                long requiredKey = 6L + nameLength * 2L;
+                if (requiredKey > keyLength)
+                    throw new IOException("Имя Catalog key выходит за границы ключа.");
+                String name = new String(bytes, keyStart + 6,
+                    nameLength * 2, StandardCharsets.UTF_16BE);
+                int dataStart = keyStart + keyLength;
+                if ((dataStart & 1) != 0) dataStart++;
+                if (dataStart + 2 > end)
+                    throw new IOException("Отсутствует Catalog recordType.");
+                int recordType = UdifInspector.u16(bytes, dataStart);
+
+                if (recordType == 1) {
+                    if (end - dataStart < 88)
+                        throw new IOException("Укороченная Folder record.");
+                    long folderId = UdifInspector.u32(bytes, dataStart + 8);
+                    if (folderId == 0)
+                        throw new IOException("Folder record имеет CNID 0.");
+                    Folder folder = new Folder(folderId, parentId, name);
+                    if (catalog.folders.put(folderId, folder) != null)
+                        throw new IOException("Повторный CNID папки: " + folderId);
+                } else if (recordType == 2) {
+                    if (end - dataStart < 248)
+                        throw new IOException("Укороченная File record.");
+                    long fileId = UdifInspector.u32(bytes, dataStart + 8);
+                    if (fileId == 0)
+                        throw new IOException("File record имеет CNID 0.");
+                    Fork dataFork = parseFork(bytes, dataStart + 88);
+                    catalog.files.add(new FileEntry(fileId, parentId, name, dataFork));
+                } else if (recordType != 3 && recordType != 4) {
+                    catalog.unknownRecords++;
+                }
+                catalog.parsedRecords++;
+            }
+        });
+        Set<Long> ids = new HashSet<>();
+        ids.addAll(catalog.folders.keySet());
+        for (FileEntry file : catalog.files) {
+            if (!ids.add(file.id))
+                throw new IOException("CNID повторяется у файла/папки: " + file.id);
+        }
+        return catalog;
+    }
+
+    private static Map<ExtentKey, List<Extent>> parseExtentsOverflow(
+            byte[] tree, long totalAllocationBlocks) throws Exception {
+        Map<ExtentKey, List<Extent>> result = new HashMap<>();
+        if (tree.length == 0) return result;
+        walkLeafRecords(tree, new RecordVisitor() {
+            @Override public void visit(byte[] bytes, int start, int end) throws Exception {
+                int keyLength = UdifInspector.u16(bytes, start);
+                int keyStart = start + 2;
+                if (keyLength != 10 || keyStart + keyLength > end)
+                    throw new IOException("Некорректный HFSPlusExtentKey.");
+                int forkType = bytes[keyStart] & 255;
+                if (forkType != 0 && forkType != 255)
+                    throw new IOException("Неизвестный forkType в Extents Overflow: " + forkType);
+                long fileId = UdifInspector.u32(bytes, keyStart + 2);
+                long startBlock = UdifInspector.u32(bytes, keyStart + 6);
+                int dataStart = keyStart + keyLength;
+                if ((dataStart & 1) != 0) dataStart++;
+                if (dataStart > end - 64)
+                    throw new IOException("Extents Overflow record короче 64 байт.");
+
+                List<Extent> extents = new ArrayList<>();
+                for (int i = 0; i < 8; i++) {
+                    long physicalStart = UdifInspector.u32(bytes, dataStart + i * 8);
+                    long count = UdifInspector.u32(bytes, dataStart + i * 8 + 4);
+                    if (physicalStart == 0 && count == 0) break;
+                    validateExtent(physicalStart, count, totalAllocationBlocks,
+                        "Extents Overflow record");
+                    extents.add(new Extent(physicalStart, count));
+                }
+                if (extents.isEmpty())
+                    throw new IOException("Пустая запись Extents Overflow.");
+                ExtentKey key = new ExtentKey(fileId, forkType, startBlock);
+                if (result.put(key, extents) != null)
+                    throw new IOException("Повторный ключ Extents Overflow для CNID " + fileId + ".");
+            }
+        });
+        return result;
+    }
+
+    private static void walkLeafRecords(byte[] tree, RecordVisitor visitor) throws Exception {
+        if (tree == null || tree.length < 512 || (tree[8] & 255) != 1)
+            throw new IOException("B-tree не содержит корректный header node.");
+        int nodeSize = UdifInspector.u16(tree, 32);
+        long totalNodes = UdifInspector.u32(tree, 36);
+        long firstLeaf = UdifInspector.u32(tree, 24);
+        long lastLeaf = UdifInspector.u32(tree, 28);
+        long declaredRecords = UdifInspector.u32(tree, 20);
+        if (nodeSize < 512 || nodeSize > 32768 || (nodeSize & (nodeSize - 1)) != 0 ||
+            totalNodes == 0 || totalNodes > tree.length / nodeSize ||
+            declaredRecords > 10_000_000L ||
+            (declaredRecords > 0 && (firstLeaf == 0 || lastLeaf == 0)) ||
+            firstLeaf >= totalNodes || lastLeaf >= totalNodes) {
+            throw new IOException("Некорректная геометрия B-tree.");
+        }
+        if (declaredRecords == 0) return;
+
+        boolean[] visited = new boolean[(int) totalNodes];
+        long current = firstLeaf;
+        long previous = 0;
+        long visitedRecords = 0;
+        long visitedNodes = 0;
+        boolean reachedLast = false;
+        while (current != 0) {
+            if (current >= totalNodes || visited[(int) current])
+                throw new IOException("Цикл или ссылка за пределами B-tree leaf chain.");
+            visited[(int) current] = true;
+            visitedNodes++;
+            if (visitedNodes > totalNodes)
+                throw new IOException("Превышено число узлов B-tree.");
+
+            int base = (int) (current * (long) nodeSize);
+            if (!UdifInspector.range(base, nodeSize, tree.length))
+                throw new IOException("Leaf-узел выходит за границы B-tree.");
+            long forward = UdifInspector.u32(tree, base);
+            long backward = UdifInspector.u32(tree, base + 4);
+            int kind = tree[base + 8] & 255;
+            int height = tree[base + 9] & 255;
+            int records = UdifInspector.u16(tree, base + 10);
+            if (kind != 0xFF || height != 1 || backward != previous)
+                throw new IOException("Неверные ссылки или тип leaf-узла " + current + ".");
+            int tableStart = nodeSize - 2 * (records + 1);
+            if (records > (nodeSize - 14) / 2 || tableStart < 14)
+                throw new IOException("Повреждена таблица смещений B-tree.");
+            int previousStart = 13;
+            for (int i = 0; i < records; i++) {
+                int recordStart = UdifInspector.u16(tree, base + nodeSize - 2 * (i + 1));
+                int recordEnd = i + 1 < records
+                    ? UdifInspector.u16(tree, base + nodeSize - 2 * (i + 2))
+                    : tableStart;
+                if (recordStart < 14 || recordStart <= previousStart ||
+                    recordEnd <= recordStart || recordEnd > tableStart) {
+                    throw new IOException("Некорректные границы записи в leaf " + current + ".");
+                }
+                visitor.visit(tree, base + recordStart, base + recordEnd);
+                previousStart = recordStart;
+                visitedRecords++;
+            }
+
+            if (forward == 0) {
+                if (current != lastLeaf)
+                    throw new IOException("Leaf chain завершилась не на lastLeaf из header.");
+                reachedLast = true;
+                break;
+            }
+            if (forward >= totalNodes)
+                throw new IOException("Forward-ссылка B-tree выходит за пределы дерева.");
+            previous = current;
+            current = forward;
+        }
+        if (!reachedLast || visitedRecords != declaredRecords)
+            throw new IOException("Leaf chain не совпала с header: прочитано " +
+                visitedRecords + " записей из " + declaredRecords + ".");
+    }
+
+    private static Fork parseFork(byte[] bytes, int offset) throws Exception {
+        if (offset < 0 || offset > bytes.length - 80)
+            throw new IOException("HFSPlusForkData выходит за границы структуры.");
+        long logicalSize = UdifInspector.u64(bytes, offset);
+        long totalBlocks = UdifInspector.u32(bytes, offset + 12);
+        if (logicalSize < 0) throw new IOException("Отрицательный logicalSize fork.");
+        List<Extent> extents = new ArrayList<>();
+        for (int i = 0; i < 8; i++) {
+            long start = UdifInspector.u32(bytes, offset + 16 + i * 8);
+            long count = UdifInspector.u32(bytes, offset + 20 + i * 8);
+            if (start == 0 && count == 0) continue;
+            if (start == 0 || count == 0)
+                throw new IOException("Неполный extent descriptor в fork.");
+            extents.add(new Extent(start, count));
+        }
+        return new Fork(logicalSize, totalBlocks, extents);
+    }
+
+    private static List<Extent> requireInlineCoverage(Fork fork, long blockSize,
+            long volumeBlocks, String label) throws Exception {
+        List<Extent> extents = new ArrayList<>(fork.inlineExtents);
+        long covered = validateAndCountExtents(extents, volumeBlocks, label);
+        long required = Math.max(ceilDiv(fork.logicalSize, blockSize), fork.totalBlocks);
+        if (covered < required)
+            throw new IOException(label + " требует overflow extents, но не может быть прочитан без них.");
+        return extents;
+    }
+
+    private static List<Extent> resolveForkExtents(Fork fork, long fileId, int forkType,
+            Map<ExtentKey, List<Extent>> overflow, long blockSize, long volumeBlocks,
+            String label) throws Exception {
+        if (fork.logicalSize == 0) return new ArrayList<>();
+        List<Extent> extents = new ArrayList<>(fork.inlineExtents);
+        long covered = validateAndCountExtents(extents, volumeBlocks, label);
+        long required = Math.max(ceilDiv(fork.logicalSize, blockSize), fork.totalBlocks);
+        if (required > volumeBlocks)
+            throw new IOException(label + " объявляет больше блоков, чем есть в томе.");
+        int lookupCount = 0;
+        while (covered < required) {
+            if (covered > 0xFFFFFFFFL)
+                throw new IOException(label + " превышает диапазон startBlock в Extents Overflow.");
+            ExtentKey key = new ExtentKey(fileId, forkType, covered);
+            List<Extent> next = overflow.get(key);
+            if (next == null)
+                throw new IOException(label + ": отсутствует Extents Overflow record для startBlock=" +
+                    covered + ".");
+            long before = covered;
+            for (Extent extent : next) {
+                validateExtent(extent.startBlock, extent.blockCount, volumeBlocks, label);
+                extents.add(extent);
+                covered = checkedAdd(covered, extent.blockCount, label + " block count");
+            }
+            if (covered <= before)
+                throw new IOException(label + ": Extents Overflow не добавил блоки.");
+            if (++lookupCount > 100000)
+                throw new IOException(label + ": слишком много Extents Overflow records.");
+        }
+        return extents;
+    }
+
+    private static byte[] readForkBytes(VolumeReader reader, List<Extent> extents, Fork fork,
+            long blockSize, long volumeBlocks, long maxBytes, String label) throws Exception {
+        if (fork.logicalSize > maxBytes || fork.logicalSize > Integer.MAX_VALUE)
+            throw new IOException(label + " слишком велик для чтения в память: " +
+                fork.logicalSize + " байт.");
+        byte[] result = new byte[(int) fork.logicalSize];
+        if (result.length == 0) return result;
+        copyForkRange(reader, extents, blockSize, volumeBlocks, 0,
+            result, 0, result.length, label);
+        return result;
+    }
+
+    private static void copyForkRange(VolumeReader reader, List<Extent> extents,
+            long blockSize, long volumeBlocks, long forkOffset,
+            byte[] destination, int destinationOffset, int length, String label) throws Exception {
+        long remaining = length;
+        long logicalPosition = forkOffset;
+        int output = destinationOffset;
+        for (Extent extent : extents) {
+            long extentBytes = checkedMultiply(extent.blockCount, blockSize, label + " extent size");
+            if (logicalPosition >= extentBytes) {
+                logicalPosition -= extentBytes;
+                continue;
+            }
+            long within = logicalPosition;
+            long amountLong = Math.min(remaining, extentBytes - within);
+            long physical = checkedAdd(checkedMultiply(extent.startBlock, blockSize,
+                label + " physical offset"), within, label + " physical offset");
+            if (physical > checkedMultiply(volumeBlocks, blockSize, label + " volume size") ||
+                amountLong > checkedMultiply(volumeBlocks, blockSize, label + " volume size") - physical)
+                throw new IOException(label + " физический диапазон выходит за границы тома.");
+            int amount = (int) amountLong;
+            reader.read(physical, destination, output, amount);
+            output += amount;
+            remaining -= amount;
+            logicalPosition = 0;
+            if (remaining == 0) return;
+        }
+        if (remaining != 0)
+            throw new IOException(label + " extents покрывают не весь logicalSize.");
+    }
+
+    private static void writeFork(VolumeReader reader, List<Extent> extents, Fork fork,
+            long blockSize, long volumeBlocks, File temporary, ProgressState progress)
+            throws Exception {
+        long remaining = fork.logicalSize;
+        long totalVolumeBytes = checkedMultiply(volumeBlocks, blockSize, "Размер тома");
+        byte[] buffer = new byte[IO_BUFFER_SIZE];
+        try (FileOutputStream output = new FileOutputStream(temporary)) {
+            for (Extent extent : extents) {
+                if (remaining == 0) break;
+                long extentBytes = checkedMultiply(extent.blockCount, blockSize, "Размер extent");
+                long toRead = Math.min(remaining, extentBytes);
+                long physical = checkedMultiply(extent.startBlock, blockSize, "Физический offset");
+                if (physical > totalVolumeBytes || toRead > totalVolumeBytes - physical)
+                    throw new IOException("Extent выходит за границы виртуального тома.");
+                long inside = 0;
+                while (inside < toRead) {
+                    int amount = (int) Math.min((long) buffer.length, toRead - inside);
+                    reader.read(physical + inside, buffer, 0, amount);
+                    output.write(buffer, 0, amount);
+                    inside += amount;
+                    remaining -= amount;
+                    progress.writtenBytes = checkedAdd(progress.writtenBytes, amount,
+                        "Счётчик записанных байтов");
+                    progress.update();
+                }
+            }
+            if (remaining != 0)
+                throw new IOException("Extents не покрывают data fork: осталось " + remaining + " байт.");
+            output.flush();
+            output.getFD().sync();
+        }
+        if (temporary.length() != fork.logicalSize)
+            throw new IOException("Размер записанного файла не совпал с data fork.");
+    }
+
+    private static long validateAndCountExtents(List<Extent> extents,
+            long volumeBlocks, String label) throws Exception {
+        long total = 0;
+        for (Extent extent : extents) {
+            validateExtent(extent.startBlock, extent.blockCount, volumeBlocks, label);
+            total = checkedAdd(total, extent.blockCount, label + " totalBlocks");
+        }
+        return total;
+    }
+
+    private static void validateExtent(long start, long count, long volumeBlocks,
+            String label) throws Exception {
+        if (start <= 0 || count <= 0 || start > volumeBlocks || count > volumeBlocks - start)
+            throw new IOException(label + " содержит extent вне allocation area.");
+    }
+
+    private static String resolveFolderPath(long id, Map<Long, Folder> folders,
+            Map<Long, String> resolved, Map<String, Set<String>> usedNames) throws Exception {
+        String known = resolved.get(id);
+        if (known != null) return known;
+        List<Folder> chain = new ArrayList<>();
+        Set<Long> visiting = new HashSet<>();
+        long current = id;
+        String base;
+        while (current != 2L) {
+            known = resolved.get(current);
+            if (known != null) {
+                base = known;
+                break;
+            }
+            if (!visiting.add(current))
+                throw new IOException("Обнаружен цикл в дереве папок около CNID " + current + ".");
+            Folder folder = folders.get(current);
+            if (folder == null)
+                throw new IOException("Не найдена папка-родитель с CNID " + current + ".");
+            if (folder.parentId == 1L)
+                throw new IOException("Неожиданная папка верхнего уровня с CNID " + current + ".");
+            chain.add(folder);
+            current = folder.parentId;
+        }
+        if (current == 2L) base = "";
+        for (int i = chain.size() - 1; i >= 0; i--) {
+            Folder folder = chain.get(i);
+            String component = uniqueComponent(base, folder.name, folder.id, usedNames);
+            base = joinPath(base, component);
+            folder.relativePath = base;
+            resolved.put(folder.id, base);
+        }
+        return base;
+    }
+
+    private static String uniqueComponent(String parentPath, String rawName, long id,
+            Map<String, Set<String>> usedNames) {
+        String base = sanitizeComponent(rawName, id);
+        Set<String> used = usedNames.get(parentPath);
+        if (used == null) {
+            used = new HashSet<>();
+            usedNames.put(parentPath, used);
+        }
+        if (used.add(base)) return base;
+        String candidate = base + "~" + id;
+        if (used.add(candidate)) return candidate;
+        int suffix = 2;
+        while (!used.add(candidate + "-" + suffix)) suffix++;
+        return candidate + "-" + suffix;
+    }
+
+    private static String sanitizeComponent(String raw, long id) {
+        String value = raw == null ? "" : raw;
+        int start = 0;
+        int end = value.length();
+        while (start < end && Character.isISOControl(value.charAt(start))) start++;
+        while (end > start && Character.isISOControl(value.charAt(end - 1))) end--;
+        value = value.substring(start, end);
+        StringBuilder safe = new StringBuilder();
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            if (c == '/' || c == '\\' || Character.isISOControl(c)) safe.append('_');
+            else safe.append(c);
+        }
+        String result = safe.toString().trim();
+        if (result.isEmpty() || ".".equals(result) || "..".equals(result))
+            result = "_unnamed_" + id;
+        return result;
+    }
+
+    private static String joinPath(String parent, String component) {
+        return parent == null || parent.isEmpty() ? component : parent + "/" + component;
+    }
+
+    private static File safeChild(File root, String relative) throws Exception {
+        if (relative == null || relative.isEmpty())
+            throw new IOException("Пустой относительный путь.");
+        File child = new File(root, relative.replace('/', File.separatorChar));
+        String rootPath = root.getCanonicalPath() + File.separator;
+        String childPath = child.getCanonicalPath();
+        if (!childPath.startsWith(rootPath))
+            throw new IOException("Обнаружен небезопасный путь извлечения.");
+        return child;
+    }
+
+    private static boolean deleteRecursively(File file) {
+        if (file == null || !file.exists()) return true;
+        if (file.isDirectory()) {
+            File[] children = file.listFiles();
+            if (children != null) {
+                for (File child : children) {
+                    if (!deleteRecursively(child)) return false;
+                }
+            }
+        }
+        return file.delete();
+    }
+
+    private static long ceilDiv(long value, long divisor) throws IOException {
+        if (value < 0 || divisor <= 0) throw new IOException("Некорректное деление размеров fork.");
+        return value == 0 ? 0 : 1 + (value - 1) / divisor;
+    }
+
+    private static long checkedMultiply(long a, long b, String label) throws IOException {
+        if (a < 0 || b < 0 || (a != 0 && b > Long.MAX_VALUE / a))
+            throw new IOException(label + ": переполнение.");
+        return a * b;
+    }
+
+    private static long checkedAdd(long a, long b, String label) throws IOException {
+        if (a < 0 || b < 0 || a > Long.MAX_VALUE - b)
+            throw new IOException(label + ": переполнение.");
+        return a + b;
+    }
+
+    private static boolean ascii(byte[] bytes, int offset, String value) {
+        if (offset < 0 || offset > bytes.length - value.length()) return false;
+        for (int i = 0; i < value.length(); i++) {
+            if ((bytes[offset + i] & 255) != value.charAt(i)) return false;
+        }
+        return true;
+    }
+
+    private static String formatBytes(long bytes) {
+        if (bytes < 1024) return bytes + " Б";
+        double value = bytes;
+        String[] units = {"КБ", "МБ", "ГБ", "ТБ"};
+        int index = -1;
+        do {
+            value /= 1024.0;
+            index++;
+        } while (value >= 1024.0 && index < units.length - 1);
+        return String.format(Locale.US, "%.2f %s", value, units[index]);
+    }
+}
