@@ -120,9 +120,9 @@ bool choose_slice(const std::vector<std::uint8_t>& data, Slice& selected,
     }
 
     bool fat_big_endian = false;
-    if (magic_le == FAT_MAGIC) {
+    if (magic_le == FAT_CIGAM) {
         fat_big_endian = true;
-    } else if (magic_le == FAT_CIGAM) {
+    } else if (magic_le == FAT_MAGIC) {
         fat_big_endian = false;
     } else {
         err << "error: unsupported magic; expected Mach-O or universal FAT file\n";
