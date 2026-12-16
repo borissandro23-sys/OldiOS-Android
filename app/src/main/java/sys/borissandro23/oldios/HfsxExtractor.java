@@ -828,7 +828,7 @@ public final class HfsxExtractor {
         List<Folder> chain = new ArrayList<>();
         Set<Long> visiting = new HashSet<>();
         long current = id;
-        String base;
+        String base = "";
         while (current != 2L) {
             known = resolved.get(current);
             if (known != null) {
