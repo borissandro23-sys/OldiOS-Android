@@ -310,6 +310,7 @@ public class MainActivity extends Activity {
         button(actions, "Разобрать заголовок encrcdsa", v -> inspectEncryptedRootHeader());
         button(actions, "Расшифровать rootfs DMG", v -> decryptRootDmg());
         button(actions, "Проверить UDIF / BLKX", v -> inspectDecryptedRootDmg());
+        button(actions, "Проверить HFSX", v -> inspectHfsxRootDmg());
         progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         progress.setMax(1000);
         actions.addView(progress, new LinearLayout.LayoutParams(-1, dp(8)));
@@ -585,6 +586,21 @@ public class MainActivity extends Activity {
                 setStatus(UdifInspector.inspect(image));
             } catch (Exception e) {
                 setStatus("ОШИБКА ДИАГНОСТИКИ UDIF / BLKX\n" + e.getMessage());
+            }
+        });
+    }
+
+    private void inspectHfsxRootDmg() {
+        File image = new File(getFilesDir(), "firmware/extracted/048-2613-005.decrypted.dmg");
+        if (!image.isFile()) {
+            setStatus("Сначала расшифруй 048-2613-005.dmg.");
+            return;
+        }
+        worker.execute(() -> {
+            try {
+                setStatus(UdifInspector.inspectHfsx(image));
+            } catch (Exception e) {
+                setStatus("ОШИБКА ПРОВЕРКИ HFSX\\n" + e.getMessage());
             }
         });
     }
