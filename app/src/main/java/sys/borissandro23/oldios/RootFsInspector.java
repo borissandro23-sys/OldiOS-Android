@@ -62,6 +62,12 @@ public final class RootFsInspector {
         long size;
     }
 
+    private static final class LinkAudit {
+        int relevant;
+        int resolved;
+        final List<String> broken = new ArrayList<>();
+    }
+
     private static final class Counts {
         long files;
         long directories;
@@ -84,7 +90,7 @@ public final class RootFsInspector {
         Counts counts = new Counts();
         Map<String, String> hfsLinks = readHfsLinks(canonicalRoot, counts);
         scan(canonicalRoot, canonicalRoot, canonicalRoot, counts);
-        List<String> brokenLinks = auditHfsLinks(canonicalRoot, hfsLinks);
+        LinkAudit linkAudit = auditHfsLinks(canonicalRoot, hfsLinks);
 
         List<Check> checks = new ArrayList<>();
         String[] requiredDirs = {
@@ -292,8 +298,8 @@ public final class RootFsInspector {
     }
 
     /** Audit the same system-link families selected by DMG_Symlink_Finder. */
-    private static List<String> auditHfsLinks(File root, Map<String, String> links) {
-        List<String> broken = new ArrayList<>();
+    private static LinkAudit auditHfsLinks(File root, Map<String, String> links) {
+        LinkAudit audit = new LinkAudit();
         for (Map.Entry<String, String> entry : links.entrySet()) {
             String linkPath = entry.getKey();
             String target = entry.getValue();
@@ -301,16 +307,19 @@ public final class RootFsInspector {
             String resolvedPath = resolved == null ? null :
                 root.toURI().relativize(resolved.toURI()).getPath();
             if (!isRelevantHfsLink(linkPath, resolvedPath)) continue;
-            if (resolved == null || !resolved.exists()) {
+            audit.relevant++;
+            if (resolved != null && resolved.exists()) {
+                audit.resolved++;
+            } else {
                 String reason = resolved == null ? "cycle-or-outside-root" :
                     "missing-target";
-                broken.add(linkPath + " -> " + target + " [resolved: " +
+                audit.broken.add(linkPath + " -> " + target + " [resolved: " +
                     (resolvedPath == null ? "<unresolved>" : resolvedPath) +
                     "; reason: " + reason + "]");
             }
         }
-        java.util.Collections.sort(broken);
-        return broken;
+        java.util.Collections.sort(audit.broken);
+        return audit;
     }
 
     private static boolean isRelevantHfsLink(String linkPath, String resolvedPath) {
