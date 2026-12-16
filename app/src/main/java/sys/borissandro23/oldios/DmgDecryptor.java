@@ -38,6 +38,19 @@ public final class DmgDecryptor {
         System.arraycopy(material, 16, hmacKey, 0, hmacKey.length);
 
         long inputLength = input.length();
+        // This decoder implements legacy v1 images only. Version 2 uses an
+        // "encrcdsa" header at offset zero and a different key-record layout.
+        try (RandomAccessFile probe = new RandomAccessFile(input, "r")) {
+            byte[] magic = new byte[8];
+            if (inputLength >= magic.length) {
+                probe.readFully(magic);
+                if (new String(magic, java.nio.charset.StandardCharsets.US_ASCII).equals("encrcdsa")) {
+                    throw new GeneralSecurityException(
+                        "Обнаружен зашифрованный DMG формата v2 (encrcdsa). Текущий VFDecrypt-модуль поддерживает только v1.");
+                }
+            }
+        }
+        long inputLength = input.length();
         if (inputLength <= V1_FOOTER_SIZE) {
             throw new GeneralSecurityException("DMG is too small to contain a v1 encrypted image.");
         }
