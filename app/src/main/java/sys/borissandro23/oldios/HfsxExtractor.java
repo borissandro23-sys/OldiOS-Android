@@ -588,8 +588,8 @@ public final class HfsxExtractor {
 
     private static void appendHardLinkCandidateAudit(StringBuilder report, Catalog catalog,
             int auditRecordCount) {
-        report.append("\\nHFS+ HARDLINK CANDIDATE AUDIT\\n");
-        report.append("Записей в полном sidecar-аудите: ").append(auditRecordCount).append('\\n');
+        report.append("\nHFS+ HARDLINK CANDIDATE AUDIT\n");
+        report.append("Записей в полном sidecar-аудите: ").append(auditRecordCount).append('\n');
         int inodeNames = 0;
         int privateDataEntries = 0;
         int specialEntries = 0;
@@ -610,21 +610,21 @@ public final class HfsxExtractor {
                     .append(", blocks=").append(file.dataFork.totalBlocks)
                     .append(", mode=0x")
                     .append(String.format(Locale.US, "%04X", file.fileMode))
-                    .append(", special=").append(file.special).append("]\\n");
+                    .append(", special=").append(file.special).append("]\n");
                 listed++;
             }
         }
-        report.append("Имена iNode*: ").append(inodeNames).append('\\n');
+        report.append("Имена iNode*: ").append(inodeNames).append('\n');
         report.append("Записи в HFS+ Private Directory Data: ")
-            .append(privateDataEntries).append('\\n');
-        report.append("Записи с ненулевым special: ").append(specialEntries).append('\\n');
+            .append(privateDataEntries).append('\n');
+        report.append("Записи с ненулевым special: ").append(specialEntries).append('\n');
         if (inodeNames + privateDataEntries == 0) {
-            report.append("Явные кандидаты по имени/пути не обнаружены.\\n");
+            report.append("Явные кандидаты по имени/пути не обнаружены.\n");
         } else if (inodeNames + privateDataEntries > listed) {
             report.append("Показаны первые ").append(listed)
-                .append(" кандидатов; полный список находится в sidecar-аудите.\\n");
+                .append(" кандидатов; полный список находится в sidecar-аудите.\n");
         }
-        report.append("Статус: кандидаты требуют проверки; это не подтверждение hardlink.\\n");
+        report.append("Статус: кандидаты требуют проверки; это не подтверждение hardlink.\n");
     }
 
     private static void appendCatalogTargetAudit(StringBuilder report, Catalog catalog) {
