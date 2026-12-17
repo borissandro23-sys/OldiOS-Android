@@ -138,6 +138,9 @@ public final class HfsxExtractor {
         final List<FileEntry> files = new ArrayList<>();
         long parsedRecords;
         long unknownRecords;
+        String rawFolderSample;
+        String rawRegularFileSample;
+        String rawSymlinkSample;
     }
 
     private interface RecordVisitor {
@@ -520,6 +523,7 @@ public final class HfsxExtractor {
                 .append("Каталог результата: ").append(destination.getAbsolutePath()).append('\n')
                 .append("Проверка записи: все data fork записаны с ожидаемой длиной.");
             appendCatalogTargetAudit(report, catalog);
+            appendCatalogRawRecordAudit(report, catalog);
             appendHardLinkCandidateAudit(report, catalog, hardLinkAuditCount);
             return report.toString();
         } catch (Exception e) {
@@ -561,6 +565,10 @@ public final class HfsxExtractor {
                     Folder folder = new Folder(folderId, parentId, name);
                     if (catalog.folders.put(folderId, folder) != null)
                         throw new IOException("Повторный CNID папки: " + folderId);
+                    if (catalog.rawFolderSample == null) {
+                        catalog.rawFolderSample = buildCatalogRecordSample(bytes, start, end,
+                            keyLength, dataStart, recordType, parentId, folderId, 0);
+                    }
                 } else if (recordType == 2) {
                     if (end - dataStart < 248)
                         throw new IOException("Укороченная File record.");
@@ -584,6 +592,15 @@ public final class HfsxExtractor {
                         fileMode, ownerId, groupId, adminFlags, ownerFlags, special,
                         finderType, finderCreator, keyLength, dataStart, recordFlags,
                         specialRawHex));
+                    if ((fileMode & 0xF000) == 0xA000 &&
+                            catalog.rawSymlinkSample == null) {
+                        catalog.rawSymlinkSample = buildCatalogRecordSample(bytes, start, end,
+                            keyLength, dataStart, recordType, parentId, fileId, fileMode);
+                    } else if ((fileMode & 0xF000) != 0xA000 &&
+                            catalog.rawRegularFileSample == null) {
+                        catalog.rawRegularFileSample = buildCatalogRecordSample(bytes, start, end,
+                            keyLength, dataStart, recordType, parentId, fileId, fileMode);
+                    }
                 } else if (recordType != 3 && recordType != 4) {
                     catalog.unknownRecords++;
                 }
@@ -597,6 +614,52 @@ public final class HfsxExtractor {
                 throw new IOException("CNID повторяется у файла/папки: " + file.id);
         }
         return catalog;
+    }
+
+    private static String buildCatalogRecordSample(byte[] bytes, int start, int end,
+            int keyLength, int dataStart, int recordType, long parentId, long recordId,
+            int fileMode) {
+        StringBuilder sample = new StringBuilder();
+        sample.append("recordStart=").append(start)
+            .append(", recordEnd=").append(end)
+            .append(", recordLength=").append(end - start)
+            .append(", keyLength=").append(keyLength)
+            .append(", dataStart=").append(dataStart)
+            .append(", recordType=").append(recordType)
+            .append(", parentID=").append(parentId)
+            .append(", recordID=").append(recordId);
+        if (recordType == 2) {
+            sample.append(", fileMode=0x")
+                .append(String.format(Locale.US, "%04X", fileMode));
+        }
+        sample.append("\\n  key+record[0..63]: ")
+            .append(hexBytes(bytes, start, Math.min(end, start + 64)));
+        sample.append("\\n  recordData[0..63]: ")
+            .append(hexBytes(bytes, dataStart, Math.min(end, dataStart + 64)));
+        return sample.toString();
+    }
+
+    private static String hexBytes(byte[] bytes, int start, int end) {
+        StringBuilder hex = new StringBuilder();
+        for (int i = start; i < end; i++) {
+            if (i > start) hex.append(' ');
+            hex.append(String.format(Locale.US, "%02X", bytes[i] & 255));
+        }
+        return hex.toString();
+    }
+
+    private static void appendCatalogRawRecordAudit(StringBuilder report, Catalog catalog) {
+        report.append("\\nHFSX RAW CATALOG RECORD AUDIT\\n");
+        report.append("Показаны первые 64 байта записи и первые 64 байта record data для образцов.\\n");
+        appendCatalogRawSample(report, "Каталог", catalog.rawFolderSample);
+        appendCatalogRawSample(report, "Обычный файл", catalog.rawRegularFileSample);
+        appendCatalogRawSample(report, "Символическая ссылка", catalog.rawSymlinkSample);
+        report.append("Если образец отсутствует, соответствующая запись не найдена в Catalog.\\n");
+    }
+
+    private static void appendCatalogRawSample(StringBuilder report, String label, String sample) {
+        report.append(label).append(":\\n");
+        report.append(sample == null ? "  SAMPLE_NOT_FOUND\\n" : "  " + sample + "\\n");
     }
 
     private static void appendHardLinkCandidateAudit(StringBuilder report, Catalog catalog,
