@@ -594,6 +594,9 @@ public final class HfsxExtractor {
         int privateDataEntries = 0;
         int specialEntries = 0;
         int listed = 0;
+        long minSpecial = Long.MAX_VALUE;
+        long maxSpecial = Long.MIN_VALUE;
+        StringBuilder samples = new StringBuilder();
         for (FileEntry file : catalog.files) {
             boolean inodeName = file.name.startsWith("iNode");
             boolean privatePath = file.relativePath != null &&
@@ -601,6 +604,15 @@ public final class HfsxExtractor {
             if (inodeName) inodeNames++;
             if (privatePath) privateDataEntries++;
             if (file.special != 0) specialEntries++;
+            minSpecial = Math.min(minSpecial, file.special);
+            maxSpecial = Math.max(maxSpecial, file.special);
+            if (samples.length() < 900) {
+                if (samples.length() > 0) samples.append("; ");
+                samples.append(file.name).append("=0x")
+                    .append(String.format(Locale.US, "%08X", file.special))
+                    .append("/mode=0x")
+                    .append(String.format(Locale.US, "%04X", file.fileMode));
+            }
             if (!inodeName && !privatePath) continue;
             if (listed < 30) {
                 report.append("CANDIDATE: ").append(file.relativePath)
@@ -618,6 +630,11 @@ public final class HfsxExtractor {
         report.append("Записи в HFS+ Private Directory Data: ")
             .append(privateDataEntries).append('\n');
         report.append("Записи с ненулевым special: ").append(specialEntries).append('\n');
+        if (!catalog.files.isEmpty()) {
+            report.append("Диапазон special: ").append(minSpecial)
+                .append("..").append(maxSpecial).append('\n');
+            report.append("Примеры special/mode: ").append(samples).append('\n');
+        }
         if (inodeNames + privateDataEntries == 0) {
             report.append("Явные кандидаты по имени/пути не обнаружены.\n");
         } else if (inodeNames + privateDataEntries > listed) {
