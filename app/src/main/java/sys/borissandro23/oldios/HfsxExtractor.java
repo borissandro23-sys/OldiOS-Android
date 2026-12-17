@@ -632,9 +632,9 @@ public final class HfsxExtractor {
             sample.append(", fileMode=0x")
                 .append(String.format(Locale.US, "%04X", fileMode));
         }
-        sample.append("\\n  key+record[0..63]: ")
+        sample.append("\n  key+record[0..63]: ")
             .append(hexBytes(bytes, start, Math.min(end, start + 64)));
-        sample.append("\\n  recordData[0..63]: ")
+        sample.append("\n  recordData[0..63]: ")
             .append(hexBytes(bytes, dataStart, Math.min(end, dataStart + 64)));
         return sample.toString();
     }
@@ -649,17 +649,17 @@ public final class HfsxExtractor {
     }
 
     private static void appendCatalogRawRecordAudit(StringBuilder report, Catalog catalog) {
-        report.append("\\nHFSX RAW CATALOG RECORD AUDIT\\n");
-        report.append("Показаны первые 64 байта записи и первые 64 байта record data для образцов.\\n");
+        report.append("\nHFSX RAW CATALOG RECORD AUDIT\n");
+        report.append("Показаны первые 64 байта записи и первые 64 байта record data для образцов.\n");
         appendCatalogRawSample(report, "Каталог", catalog.rawFolderSample);
         appendCatalogRawSample(report, "Обычный файл", catalog.rawRegularFileSample);
         appendCatalogRawSample(report, "Символическая ссылка", catalog.rawSymlinkSample);
-        report.append("Если образец отсутствует, соответствующая запись не найдена в Catalog.\\n");
+        report.append("Если образец отсутствует, соответствующая запись не найдена в Catalog.\n");
     }
 
     private static void appendCatalogRawSample(StringBuilder report, String label, String sample) {
-        report.append(label).append(":\\n");
-        report.append(sample == null ? "  SAMPLE_NOT_FOUND\\n" : "  " + sample + "\\n");
+        report.append(label).append(":\n");
+        report.append(sample == null ? "  SAMPLE_NOT_FOUND\n" : "  " + sample + "\n");
     }
 
     private static void appendHardLinkCandidateAudit(StringBuilder report, Catalog catalog,
