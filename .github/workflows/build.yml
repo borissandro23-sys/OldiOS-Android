@@ -21,7 +21,7 @@ jobs:
         id: version
         shell: bash
         run: |
-          VERSION="0.4.6"
+          VERSION="0.4.7"
           echo "name=$VERSION" >> "$GITHUB_OUTPUT"
           echo "tag=v$VERSION" >> "$GITHUB_OUTPUT"
 
