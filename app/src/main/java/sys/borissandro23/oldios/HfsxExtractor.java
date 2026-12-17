@@ -586,8 +586,8 @@ public final class HfsxExtractor {
     }
 
     private static void appendCatalogTargetAudit(StringBuilder report, Catalog catalog) {
-        report.append("\\nHFSX CATALOG TARGET AUDIT\\n");
-        report.append("Проверка выполняется по исходным записям Catalog, до извлечения файлов.\\n");
+        report.append("\nHFSX CATALOG TARGET AUDIT\n");
+        report.append("Проверка выполняется по исходным записям Catalog, до извлечения файлов.\n");
         appendCatalogTarget(report, catalog,
             "System/Library/Frameworks/IOKit.framework/Versions/A/Resources", true);
         appendCatalogTarget(report, catalog,
@@ -613,12 +613,12 @@ public final class HfsxExtractor {
                     .append(", parent CNID=").append(file.parentId)
                     .append(", size=").append(file.dataFork.logicalSize)
                     .append(", mode=0x")
-                    .append(String.format(Locale.US, "%04X", file.fileMode)).append("]\\n");
+                    .append(String.format(Locale.US, "%04X", file.fileMode)).append("]\n");
                 return;
             }
         }
         report.append("MISSING_IN_CATALOG: ").append(expectedPath)
-            .append(directoryExpected ? " [ожидался каталог]" : " [ожидался файл]").append('\\n');
+            .append(directoryExpected ? " [ожидался каталог]" : " [ожидался файл]").append('\n');
     }
 
     private static String fourCC(byte[] bytes, int offset) {
