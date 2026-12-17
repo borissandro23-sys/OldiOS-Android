@@ -532,6 +532,7 @@ public final class HfsxExtractor {
                 .append("Каталог результата: ").append(destination.getAbsolutePath()).append('\n')
                 .append("Проверка записи: все data fork записаны с ожидаемой длиной.");
             appendCatalogTargetAudit(report, catalog);
+            appendCatalogMissingTargetInvestigation(report, catalog);
             appendCatalogTargetNameAudit(report, catalog);
             appendCatalogRawRecordAudit(report, catalog);
             appendFolderMetadataAudit(report, catalog);
@@ -1090,8 +1091,8 @@ public final class HfsxExtractor {
     }
 
     private static void appendCatalogMissingTargetInvestigation(StringBuilder report, Catalog catalog) {
-        report.append("\\nHFSX MISSING TARGET INVESTIGATION\\n");
-        report.append("Путь проверяется покомпонентно по исходным parent CNID и именам Catalog.\\n");
+        report.append("\nHFSX MISSING TARGET INVESTIGATION\n");
+        report.append("Путь проверяется покомпонентно по исходным parent CNID и именам Catalog.\n");
         appendCatalogPathTrace(report, catalog,
             "System/Library/Frameworks/IOKit.framework/Versions/A/Resources");
         appendCatalogPathTrace(report, catalog,
@@ -1102,7 +1103,7 @@ public final class HfsxExtractor {
 
     private static void appendCatalogPathTrace(StringBuilder report, Catalog catalog,
             String expectedPath) {
-        report.append("PATH: ").append(expectedPath).append('\\n');
+        report.append("PATH: ").append(expectedPath).append('\n');
         String[] parts = expectedPath.split("/");
         long parentId = 2L;
         StringBuilder resolved = new StringBuilder();
@@ -1131,7 +1132,7 @@ public final class HfsxExtractor {
                     .append(", parent=").append(foundFolder.parentId)
                     .append(", mode=0x")
                     .append(String.format(Locale.US, "%04X", foundFolder.fileMode))
-                    .append("]\\n");
+                    .append("]\n");
                 parentId = foundFolder.id;
                 continue;
             }
@@ -1147,26 +1148,26 @@ public final class HfsxExtractor {
                     .append(", special=0x")
                     .append(String.format(Locale.US, "%08X", foundFile.special))
                     .append(", Finder=").append(foundFile.finderType).append('/')
-                    .append(foundFile.finderCreator).append("]\\n");
+                    .append(foundFile.finderCreator).append("]\n");
                 if (i != parts.length - 1)
-                    report.append("  TRACE_STOP: промежуточный компонент является файлом.\\n");
+                    report.append("  TRACE_STOP: промежуточный компонент является файлом.\n");
                 return;
             }
             if (matches > 1) {
                 report.append("  AMBIGUOUS_COMPONENT: ").append(component)
                     .append(" [совпадений=").append(matches).append(", parent=")
-                    .append(parentId).append("]\\n");
+                    .append(parentId).append("]\n");
                 return;
             }
             report.append("  MISSING_COMPONENT: ").append(component)
-                .append(" [parent CNID=").append(parentId).append("]\\n");
+                .append(" [parent CNID=").append(parentId).append("]\n");
             int sameName = 0;
             for (Folder folder : catalog.folders.values()) {
                 if (component.equals(folder.name)) {
                     sameName++;
                     report.append("    FOLDER_CANDIDATE: ").append(folder.relativePath)
                         .append(" [CNID=").append(folder.id).append(", parent=")
-                        .append(folder.parentId).append("]\\n");
+                        .append(folder.parentId).append("]\n");
                 }
             }
             for (FileEntry file : catalog.files) {
@@ -1178,10 +1179,10 @@ public final class HfsxExtractor {
                         .append(file.dataFork.logicalSize).append(", mode=0x")
                         .append(String.format(Locale.US, "%04X", file.fileMode))
                         .append(", Finder=").append(file.finderType).append('/')
-                        .append(file.finderCreator).append("]\\n");
+                        .append(file.finderCreator).append("]\n");
                 }
             }
-            if (sameName == 0) report.append("    SAME_NAME_CANDIDATES: 0\\n");
+            if (sameName == 0) report.append("    SAME_NAME_CANDIDATES: 0\n");
             return;
         }
     }
