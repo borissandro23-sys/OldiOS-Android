@@ -806,7 +806,7 @@ public final class HfsxExtractor {
 
     private static void appendRootFsStructureAudit(StringBuilder report, Catalog catalog,
             int symlinkManifestCount) {
-        report.append("\\nHFSX ROOTFS STRUCTURE AUDIT\\n");
+        report.append("\nHFSX ROOTFS STRUCTURE AUDIT\n");
 
         Set<Long> ids = new HashSet<>();
         int duplicateCnids = 0;
@@ -828,7 +828,7 @@ public final class HfsxExtractor {
             if (folder.id == 2L) continue;
             if (!catalog.folders.containsKey(folder.parentId)) missingFolderParents++;
             if (folder.relativePath == null) unresolvedFolderPaths++;
-            String key = folder.parentId + "\\u0000" + folder.name;
+            String key = folder.parentId + "#" + folder.name;
             if (!siblingKeys.add(key)) duplicateSiblingNames++;
         }
 
@@ -837,7 +837,7 @@ public final class HfsxExtractor {
         for (FileEntry file : catalog.files) {
             if (!catalog.folders.containsKey(file.parentId)) missingFileParents++;
             if (file.relativePath == null) unresolvedFilePaths++;
-            String key = file.parentId + "\\u0000" + file.name;
+            String key = file.parentId + "#" + file.name;
             if (!siblingKeys.add(key)) duplicateSiblingNames++;
         }
 
@@ -847,23 +847,23 @@ public final class HfsxExtractor {
 
         report.append("Catalog CNID: ").append(ids.size())
             .append(" уникальных из ").append(catalog.folders.size() + catalog.files.size())
-            .append("; повторов=").append(duplicateCnids).append('\\n');
+            .append("; повторов=").append(duplicateCnids).append('\n');
         report.append("Root CNID=2: ")
             .append(root == null ? "NOT_FOUND" : "FOUND, parent CNID=" + root.parentId)
-            .append("; ошибок корня=").append(invalidRoot).append('\\n');
+            .append("; ошибок корня=").append(invalidRoot).append('\n');
         report.append("Папок с отсутствующим parent CNID: ")
             .append(missingFolderParents).append(" / ")
-            .append(Math.max(0, catalog.folders.size() - 1)).append('\\n');
+            .append(Math.max(0, catalog.folders.size() - 1)).append('\n');
         report.append("Файлов с отсутствующим parent CNID: ")
-            .append(missingFileParents).append(" / ").append(catalog.files.size()).append('\\n');
+            .append(missingFileParents).append(" / ").append(catalog.files.size()).append('\n');
         report.append("Неразрешённых путей папок/файлов: ")
-            .append(unresolvedFolderPaths).append(" / ").append(unresolvedFilePaths).append('\\n');
+            .append(unresolvedFolderPaths).append(" / ").append(unresolvedFilePaths).append('\n');
         report.append("Повторных имён в одном parent CNID: ")
-            .append(duplicateSiblingNames).append('\\n');
+            .append(duplicateSiblingNames).append('\n');
         report.append("Symlink в Catalog: ").append(symlinks)
             .append("; записей в manifest=").append(symlinkManifestCount)
             .append("; без цели=").append(missingSymlinkTargets)
-            .append("; лишних=").append(extraSymlinkManifestEntries).append('\\n');
+            .append("; лишних=").append(extraSymlinkManifestEntries).append('\n');
 
         boolean cnidOk = duplicateCnids == 0;
         boolean parentOk = invalidRoot == 0 && missingFolderParents == 0 &&
@@ -871,13 +871,13 @@ public final class HfsxExtractor {
         boolean pathsOk = unresolvedFolderPaths == 0 && unresolvedFilePaths == 0 &&
             duplicateSiblingNames == 0;
         boolean symlinksOk = missingSymlinkTargets == 0 && extraSymlinkManifestEntries == 0;
-        report.append("Проверка CNID: ").append(cnidOk ? "✓ OK" : "✕ FAIL").append('\\n');
-        report.append("Проверка parent CNID: ").append(parentOk ? "✓ OK" : "✕ FAIL").append('\\n');
-        report.append("Проверка дерева путей: ").append(pathsOk ? "✓ OK" : "✕ FAIL").append('\\n');
+        report.append("Проверка CNID: ").append(cnidOk ? "✓ OK" : "✕ FAIL").append('\n');
+        report.append("Проверка parent CNID: ").append(parentOk ? "✓ OK" : "✕ FAIL").append('\n');
+        report.append("Проверка дерева путей: ").append(pathsOk ? "✓ OK" : "✕ FAIL").append('\n');
         report.append("Проверка symlink manifest: ")
-            .append(symlinksOk ? "✓ OK" : "! WARNING").append('\\n');
+            .append(symlinksOk ? "✓ OK" : "! WARNING").append('\n');
         report.append("Аудит описывает структуру Catalog и sidecar manifest; ")
-            .append("он не проверяет запуск бинарных файлов или полноту resource fork.\\n");
+            .append("он не проверяет запуск бинарных файлов или полноту resource fork.\n");
     }
 
     private static void incrementCount(Map<String, Integer> counts, String key) {
