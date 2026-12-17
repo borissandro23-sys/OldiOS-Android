@@ -81,12 +81,16 @@ public final class HfsxExtractor {
         final int fileMode;
         final long ownerId, groupId, special;
         final int adminFlags, ownerFlags;
+        final int catalogKeyLength, recordDataOffset, recordFlags;
+        final String specialRawHex;
         final String finderType, finderCreator;
         String relativePath;
         List<Extent> resolvedExtents;
         FileEntry(long id, long parentId, String name, Fork dataFork, int fileMode,
                   long ownerId, long groupId, int adminFlags, int ownerFlags,
-                  long special, String finderType, String finderCreator) {
+                  long special, String finderType, String finderCreator,
+                  int catalogKeyLength, int recordDataOffset, int recordFlags,
+                  String specialRawHex) {
             this.id = id;
             this.parentId = parentId;
             this.name = name;
@@ -97,6 +101,10 @@ public final class HfsxExtractor {
             this.adminFlags = adminFlags;
             this.ownerFlags = ownerFlags;
             this.special = special;
+            this.catalogKeyLength = catalogKeyLength;
+            this.recordDataOffset = recordDataOffset;
+            this.recordFlags = recordFlags;
+            this.specialRawHex = specialRawHex;
             this.finderType = finderType;
             this.finderCreator = finderCreator;
         }
@@ -565,12 +573,17 @@ public final class HfsxExtractor {
                     int ownerFlags = bytes[dataStart + 41] & 255;
                     int fileMode = UdifInspector.u16(bytes, dataStart + 42);
                     long special = UdifInspector.u32(bytes, dataStart + 44);
+                    String specialRawHex = String.format(Locale.US, "%02X %02X %02X %02X",
+                        bytes[dataStart + 44] & 255, bytes[dataStart + 45] & 255,
+                        bytes[dataStart + 46] & 255, bytes[dataStart + 47] & 255);
+                    int recordFlags = UdifInspector.u16(bytes, dataStart + 2);
                     String finderType = fourCC(bytes, dataStart + 48);
                     String finderCreator = fourCC(bytes, dataStart + 52);
                     Fork dataFork = parseFork(bytes, dataStart + 88);
                     catalog.files.add(new FileEntry(fileId, parentId, name, dataFork,
                         fileMode, ownerId, groupId, adminFlags, ownerFlags, special,
-                        finderType, finderCreator));
+                        finderType, finderCreator, keyLength, dataStart, recordFlags,
+                        specialRawHex));
                 } else if (recordType != 3 && recordType != 4) {
                     catalog.unknownRecords++;
                 }
@@ -608,10 +621,15 @@ public final class HfsxExtractor {
             maxSpecial = Math.max(maxSpecial, file.special);
             if (samples.length() < 900) {
                 if (samples.length() > 0) samples.append("; ");
-                samples.append(file.name).append("=0x")
+                samples.append(file.name).append("=special:0x")
                     .append(String.format(Locale.US, "%08X", file.special))
+                    .append("[raw ").append(file.specialRawHex).append("]")
                     .append("/mode=0x")
-                    .append(String.format(Locale.US, "%04X", file.fileMode));
+                    .append(String.format(Locale.US, "%04X", file.fileMode))
+                    .append("/flags=0x")
+                    .append(String.format(Locale.US, "%04X", file.recordFlags))
+                    .append("/keyLen=").append(file.catalogKeyLength)
+                    .append("/data@").append(file.recordDataOffset);
             }
             if (!inodeName && !privatePath) continue;
             if (listed < 30) {
@@ -633,7 +651,9 @@ public final class HfsxExtractor {
         if (!catalog.files.isEmpty()) {
             report.append("Диапазон special: ").append(minSpecial)
                 .append("..").append(maxSpecial).append('\n');
-            report.append("Примеры special/mode: ").append(samples).append('\n');
+            report.append("Примеры полей Catalog: ").append(samples).append('\n');
+            report.append("Смещения: recordType +0, flags +2, fileID +8, fileMode +42, special +44; ")
+                .append("specialRawHex показывает исходные 4 байта.\n");
         }
         if (inodeNames + privateDataEntries == 0) {
             report.append("Явные кандидаты по имени/пути не обнаружены.\n");
