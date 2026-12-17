@@ -65,11 +65,20 @@ public final class HfsxExtractor {
         final long id;
         final long parentId;
         final String name;
+        final long ownerId, groupId, special;
+        final int adminFlags, ownerFlags, fileMode;
         String relativePath;
-        Folder(long id, long parentId, String name) {
+        Folder(long id, long parentId, String name, long ownerId, long groupId,
+               int adminFlags, int ownerFlags, int fileMode, long special) {
             this.id = id;
             this.parentId = parentId;
             this.name = name;
+            this.ownerId = ownerId;
+            this.groupId = groupId;
+            this.adminFlags = adminFlags;
+            this.ownerFlags = ownerFlags;
+            this.fileMode = fileMode;
+            this.special = special;
         }
     }
 
@@ -525,6 +534,7 @@ public final class HfsxExtractor {
             appendCatalogTargetAudit(report, catalog);
             appendCatalogTargetNameAudit(report, catalog);
             appendCatalogRawRecordAudit(report, catalog);
+            appendFolderMetadataAudit(report, catalog);
             appendHardLinkCandidateAudit(report, catalog, hardLinkAuditCount);
             return report.toString();
         } catch (Exception e) {
@@ -563,7 +573,14 @@ public final class HfsxExtractor {
                     long folderId = UdifInspector.u32(bytes, dataStart + 8);
                     if (folderId == 0)
                         throw new IOException("Folder record имеет CNID 0.");
-                    Folder folder = new Folder(folderId, parentId, name);
+                    long ownerId = UdifInspector.u32(bytes, dataStart + 32);
+                    long groupId = UdifInspector.u32(bytes, dataStart + 36);
+                    int adminFlags = bytes[dataStart + 40] & 255;
+                    int ownerFlags = bytes[dataStart + 41] & 255;
+                    int fileMode = UdifInspector.u16(bytes, dataStart + 42);
+                    long special = UdifInspector.u32(bytes, dataStart + 44);
+                    Folder folder = new Folder(folderId, parentId, name, ownerId,
+                        groupId, adminFlags, ownerFlags, fileMode, special);
                     if (catalog.folders.put(folderId, folder) != null)
                         throw new IOException("Повторный CNID папки: " + folderId);
                     if (catalog.rawFolderSample == null) {
@@ -661,6 +678,44 @@ public final class HfsxExtractor {
     private static void appendCatalogRawSample(StringBuilder report, String label, String sample) {
         report.append(label).append(":\n");
         report.append(sample == null ? "  SAMPLE_NOT_FOUND\n" : "  " + sample + "\n");
+    }
+
+    private static void appendFolderMetadataAudit(StringBuilder report, Catalog catalog) {
+        report.append("\nHFSX FOLDER BSD METADATA AUDIT\n");
+        report.append("Папок проверено: ").append(catalog.folders.size()).append('\n');
+        Map<String, Integer> groups = new java.util.TreeMap<>();
+        int nonzeroSpecial = 0;
+        int zeroMode = 0;
+        for (Folder folder : catalog.folders.values()) {
+            String key = String.format(Locale.US,
+                "mode=0x%04X owner=%d group=%d admin=0x%02X ownerFlags=0x%02X special=0x%08X",
+                folder.fileMode, folder.ownerId, folder.groupId, folder.adminFlags,
+                folder.ownerFlags, folder.special);
+            Integer count = groups.get(key);
+            groups.put(key, count == null ? 1 : count + 1);
+            if (folder.special != 0) nonzeroSpecial++;
+            if (folder.fileMode == 0) zeroMode++;
+        }
+        report.append("Папок с ненулевым special: ").append(nonzeroSpecial).append('\n');
+        report.append("Папок с fileMode=0: ").append(zeroMode).append('\n');
+        report.append("Группы BSD metadata (до 20):\n");
+        int shown = 0;
+        for (Map.Entry<String, Integer> entry : groups.entrySet()) {
+            if (shown++ >= 20) break;
+            report.append("  ").append(entry.getKey()).append(" => ")
+                .append(entry.getValue()).append('\n');
+        }
+        Folder root = catalog.folders.get(2L);
+        if (root != null) {
+            report.append("Root CNID=2: mode=0x")
+                .append(String.format(Locale.US, "%04X", root.fileMode))
+                .append(", owner=").append(root.ownerId)
+                .append(", group=").append(root.groupId)
+                .append(", admin=0x").append(String.format(Locale.US, "%02X", root.adminFlags))
+                .append(", ownerFlags=0x").append(String.format(Locale.US, "%02X", root.ownerFlags))
+                .append(", special=0x").append(String.format(Locale.US, "%08X", root.special))
+                .append('\n');
+        }
     }
 
     private static void appendHardLinkCandidateAudit(StringBuilder report, Catalog catalog,
