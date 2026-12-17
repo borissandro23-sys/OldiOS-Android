@@ -40,18 +40,27 @@ The current extractor has known limits:
 
 The RootFS extraction and audit work is experimental. A successful extraction means the parsed data forks were written with the expected lengths; it does not mean that iOS can boot or that SpringBoard can run.
 
-## Stage 4: RootFS integrity work
+## Project roadmap: 9 stages
 
-Stage 4 is in progress. Its current work areas are:
-1. HFSX Catalog B-tree validation.
-2. Symbolic-link inventory and virtual resolution.
-3. Missing symbolic-link target checks against the source Catalog.
-4. HFS+ hard-link and CNID relationship checks.
-5. Owner, group, mode, Finder information, and special-field validation.
-6. RootFS metadata and link restoration.
-7. Final RootFS integrity checks.
+The project is organized into nine stages. The planned final milestone is **Stage 9**, followed by the stable **1.0.0** release.
 
-The audit distinguishes observed Catalog data from conclusions. In particular, a nonzero `special` field alone is not treated as proof of a hard link.
+1. **Project foundation** — Android app structure, native build, diagnostics, and development workflow.
+2. **Firmware acquisition** — device/firmware selection, Apple CDN download, and archive verification.
+3. **Firmware image processing** — VFDecrypt, UDIF/BLKX inspection, and HFSX volume access.
+4. **RootFS integrity** — Catalog validation, symbolic links, hard links/CNID, metadata checks, and final extraction integrity.
+5. **ARM/Mach-O loading** — image validation, segment mapping, relocations, and dependency inventory.
+6. **ARM execution runtime** — CPU execution, trap handling, memory model, and controlled syscall dispatch.
+7. **Darwin system services** — process basics, file operations, IPC foundations, and required kernel-facing interfaces.
+8. **iOS user-space compatibility** — dyld and the required Objective-C/Foundation/UIKit-related runtime layers.
+9. **System UI and release readiness** — SpringBoard research/integration, end-to-end testing, documentation, and stable 1.0.0 release assessment.
+
+Stages describe project milestones, not guaranteed compatibility. Each stage must pass its own tests before being marked complete. The order and scope may be refined as technical findings emerge.
+
+### Versioning
+
+- All development builds before the stable release use the **0.x.y** version series and are marked **Pre-release**.
+- Stage 4 development continues with patch releases such as 0.4.3, 0.4.4, and later.
+- **1.0.0** is reserved for the stable release after Stage 9 acceptance criteria and end-to-end tests are met.
 
 ## Build the Android APK
 
