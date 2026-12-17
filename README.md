@@ -1,24 +1,63 @@
 # OldiOS-Android
 
-Experimental Android application and compatibility-runtime research for legacy iOS software.
+Experimental Android application and compatibility-runtime research for legacy iOS software, currently focused on iOS 6.1.3 (iPhone4,1 / iPhone 4S, build 10B329).
 
-## Android app
+## Android application
 
-The initial Android app includes:
+The app currently provides:
 - IPSW catalog lookup by device identifier using firmware metadata.
-- Download of firmware files only from Apple CDN hosts.
-- File-size and SHA-1 verification when metadata provides those values.
-- ZIP extraction into the app's private storage with path traversal and extraction-size checks.
-- Legacy VFDecrypt v1 root-filesystem DMG decryption for iPhone4,1 / iOS 6.1.3 / build 10B329, using the published 36-byte AES-128 + HMAC-SHA1 key material.
+- Firmware downloads restricted to Apple CDN hosts.
+- File-size and SHA-1 verification when firmware metadata provides those values.
+- ZIP extraction into app-private storage with path-traversal and extraction-size checks.
+- Legacy VFDecrypt v1 root-filesystem DMG decryption for iPhone4,1 / iOS 6.1.3 / build 10B329.
+- UDIF/BLKX inspection and read-only HFSX/HFS+ Catalog and data-fork extraction.
+- RootFS inspection, Mach-O inventory, symbolic-link manifest checks, and diagnostic report copying.
 - A best-effort GitHub Releases update check.
 
-The app does not flash a physical device. The firmware screen can extract the IPSW ZIP and decrypt the matching legacy rootfs DMG for iPhone4,1 / build 10B329. Decryption produces a DMG image; mounting/parsing its HFS+ filesystem and extracting `/Applications`, Frameworks, and dyld caches are separate stages and are not implemented yet. AEA and APFS support are also not implemented.
+The app does not flash or modify a physical iPhone. Firmware processing takes place in the app's private storage.
+
+## iOS 6.1.3 RootFS extraction
+
+The current extraction work targets the decrypted root filesystem image `048-2613-005.decrypted.dmg`.
+
+Implemented in the HFSX extraction path:
+- UDIF trailer and BLKX run validation.
+- HFSX volume-header and allocation geometry checks.
+- Extents Overflow and Catalog B-tree parsing.
+- Catalog folder/file records and data-fork extent resolution.
+- Data-fork extraction with size and path-boundary checks.
+- HFS symbolic-link target collection in a sidecar manifest.
+- Catalog audits for selected symbolic-link targets and raw Catalog record samples.
+- Preliminary HFS+ hard-link metadata auditing using the root metadata directory name, `iNode[reference]` entries, and Finder `hlnk` / `hfs+` signatures.
+
+The current extractor has known limits:
+- Resource forks are not extracted.
+- Extended attributes and Finder metadata are not restored.
+- Original owner/group IDs and POSIX permissions are not applied to extracted Android files.
+- HFS symbolic links are recorded and resolved virtually by the inspector; native filesystem symlinks are not created.
+- Hard-link auditing is diagnostic. It does not yet materialize hard links or prove that every hard-link target is valid.
+- A file's presence in the extracted tree does not prove that it is a valid executable or compatible with Android.
+
+The RootFS extraction and audit work is experimental. A successful extraction means the parsed data forks were written with the expected lengths; it does not mean that iOS can boot or that SpringBoard can run.
+
+## Stage 4: RootFS integrity work
+
+Stage 4 is in progress. Its current work areas are:
+1. HFSX Catalog B-tree validation.
+2. Symbolic-link inventory and virtual resolution.
+3. Missing symbolic-link target checks against the source Catalog.
+4. HFS+ hard-link and CNID relationship checks.
+5. Owner, group, mode, Finder information, and special-field validation.
+6. RootFS metadata and link restoration.
+7. Final RootFS integrity checks.
+
+The audit distinguishes observed Catalog data from conclusions. In particular, a nonzero `special` field alone is not treated as proof of a hard link.
 
 ## Build the Android APK
 
-GitHub Actions builds a debug APK on pushes and pull requests. Open the repository's Actions tab and download the build artifact.
+GitHub Actions builds a debug APK on pushes and pull requests. Open the repository's Actions tab and download the `oldios-android-apk` artifact. Non-PR builds also publish a GitHub Pre-release.
 
-The workflow currently publishes a debug-signed APK for testing. A production release should use a separately managed signing key.
+The APK is signed with a test debug key and is intended for development and testing. A production release should use a separately managed signing key.
 
 ## Native Mach-O inspector
 
