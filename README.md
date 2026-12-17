@@ -32,6 +32,7 @@ Implemented in the HFSX extraction path:
 - Grouped reporting of file `fileMode`, Finder type/creator, and `special` values.
 - Parsing and grouped auditing of folder BSD metadata (`ownerID`, `groupID`, flags, `fileMode`, and `special`).
 - Cross-checking Catalog record types against BSD `fileMode`, with grouped `ownerID`/`groupID` distributions and `special` values reported separately for folders, regular files, and symbolic links.
+- RootFS structure auditing for CNID uniqueness, root-folder identity, parent references, resolved Catalog paths, duplicate sibling names, and symbolic-link manifest coverage.
 
 The current extractor has known limits:
 - Resource forks are not extracted.
@@ -62,7 +63,7 @@ Stages describe project milestones, not guaranteed compatibility. Each stage mus
 ### Versioning
 
 - All development builds before the stable release use the **0.x.y** version series and are marked **Pre-release**.
-- Stage 4 development continues with patch releases such as 0.4.6 and later.
+- Stage 4 development continues with patch releases such as 0.4.7 and later.
 - **1.0.0** is reserved for the stable release after Stage 9 acceptance criteria and end-to-end tests are met.
 
 ## Build the Android APK
