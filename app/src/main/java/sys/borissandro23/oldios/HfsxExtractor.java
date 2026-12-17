@@ -664,67 +664,126 @@ public final class HfsxExtractor {
 
     private static void appendHardLinkCandidateAudit(StringBuilder report, Catalog catalog,
             int auditRecordCount) {
-        report.append("\nHFS+ HARDLINK CANDIDATE AUDIT\n");
+        report.append("\nHFS+ HARDLINK AUDIT\n");
         report.append("Записей в полном sidecar-аудите: ").append(auditRecordCount).append('\n');
-        int inodeNames = 0;
-        int privateDataEntries = 0;
-        int specialEntries = 0;
-        int listed = 0;
-        long minSpecial = Long.MAX_VALUE;
-        long maxSpecial = Long.MIN_VALUE;
-        StringBuilder samples = new StringBuilder();
+
+        Folder metadataFolder = null;
+        int metadataFolderCandidates = 0;
+        for (Folder folder : catalog.folders.values()) {
+            if (folder.parentId == 2L &&
+                folder.name.startsWith("\u0000\u0000\u0000\u0000") &&
+                folder.name.endsWith("HFS+ Private Data")) {
+                metadataFolder = folder;
+                metadataFolderCandidates++;
+            }
+        }
+        report.append("Каталог метаданных в корне: ");
+        if (metadataFolder == null) {
+            report.append("NOT_FOUND\n");
+        } else {
+            report.append("FOUND, CNID=").append(metadataFolder.id)
+                .append(", имя=").append(metadataFolder.name.replace("\u0000", "\\0"))
+                .append(", совпадений=").append(metadataFolderCandidates).append('\n');
+        }
+
+        Map<Long, FileEntry> inodeFiles = new HashMap<>();
+        Map<Long, Integer> hardLinkReferences = new HashMap<>();
+        int inodeNameCount = 0;
+        int hardLinkStubCount = 0;
+        int malformedInodeNames = 0;
+        int duplicateInodeRefs = 0;
+        int nonzeroSpecialOther = 0;
+        int deviceRecordsWithSpecial = 0;
+        StringBuilder details = new StringBuilder();
+
         for (FileEntry file : catalog.files) {
-            boolean inodeName = file.name.startsWith("iNode");
-            boolean privatePath = file.relativePath != null &&
-                file.relativePath.contains(".HFS+ Private Directory Data");
-            if (inodeName) inodeNames++;
-            if (privatePath) privateDataEntries++;
-            if (file.special != 0) specialEntries++;
-            minSpecial = Math.min(minSpecial, file.special);
-            maxSpecial = Math.max(maxSpecial, file.special);
-            if (samples.length() < 900) {
-                if (samples.length() > 0) samples.append("; ");
-                samples.append(file.name).append("=special:0x")
-                    .append(String.format(Locale.US, "%08X", file.special))
-                    .append("[raw ").append(file.specialRawHex).append("]")
-                    .append("/mode=0x")
-                    .append(String.format(Locale.US, "%04X", file.fileMode))
-                    .append("/flags=0x")
-                    .append(String.format(Locale.US, "%04X", file.recordFlags))
-                    .append("/keyLen=").append(file.catalogKeyLength)
-                    .append("/data@").append(file.recordDataOffset);
+            boolean inodeFile = metadataFolder != null &&
+                file.parentId == metadataFolder.id && file.name.matches("iNode[0-9]+");
+            boolean hardLinkStub = "hlnk".equals(file.finderType) &&
+                "hfs+".equals(file.finderCreator);
+            int kind = file.fileMode & 0xF000;
+            boolean device = kind == 0x2000 || kind == 0x6000;
+
+            if (inodeFile) {
+                inodeNameCount++;
+                try {
+                    long reference = Long.parseLong(file.name.substring(5));
+                    if (inodeFiles.put(reference, file) != null) duplicateInodeRefs++;
+                    if (details.length() < 1800) {
+                        details.append("iNode").append(reference)
+                            .append(": CNID=").append(file.id)
+                            .append(", linkCount=").append(file.special)
+                            .append(", size=").append(file.dataFork.logicalSize).append('\n');
+                    }
+                } catch (NumberFormatException invalid) {
+                    malformedInodeNames++;
+                }
             }
-            if (!inodeName && !privatePath) continue;
-            if (listed < 30) {
-                report.append("CANDIDATE: ").append(file.relativePath)
-                    .append(" [CNID=").append(file.id)
-                    .append(", parent=").append(file.parentId)
-                    .append(", size=").append(file.dataFork.logicalSize)
-                    .append(", blocks=").append(file.dataFork.totalBlocks)
-                    .append(", mode=0x")
-                    .append(String.format(Locale.US, "%04X", file.fileMode))
-                    .append(", special=").append(file.special).append("]\n");
-                listed++;
+
+            if (hardLinkStub) {
+                hardLinkStubCount++;
+                hardLinkReferences.put(file.special,
+                    hardLinkReferences.containsKey(file.special)
+                        ? hardLinkReferences.get(file.special) + 1 : 1);
+                if (details.length() < 1800) {
+                    details.append("hlnk stub: ").append(file.relativePath)
+                        .append(", CNID=").append(file.id)
+                        .append(", iNodeNum=").append(file.special).append('\n');
+                }
+            } else if (!inodeFile && file.special != 0) {
+                if (device) deviceRecordsWithSpecial++;
+                else nonzeroSpecialOther++;
             }
         }
-        report.append("Имена iNode*: ").append(inodeNames).append('\n');
-        report.append("Записи в HFS+ Private Directory Data: ")
-            .append(privateDataEntries).append('\n');
-        report.append("Записи с ненулевым special: ").append(specialEntries).append('\n');
-        if (!catalog.files.isEmpty()) {
-            report.append("Диапазон special: ").append(minSpecial)
-                .append("..").append(maxSpecial).append('\n');
-            report.append("Примеры полей Catalog: ").append(samples).append('\n');
-            report.append("Смещения: recordType +0, flags +2, fileID +8, fileMode +42, special +44; ")
-                .append("specialRawHex показывает исходные 4 байта.\n");
+
+        int matchedReferences = 0;
+        int missingInodeTargets = 0;
+        int inodeCountMismatches = 0;
+        for (Map.Entry<Long, Integer> reference : hardLinkReferences.entrySet()) {
+            FileEntry inode = inodeFiles.get(reference.getKey());
+            if (inode == null) {
+                missingInodeTargets++;
+                report.append("MISSING iNode").append(reference.getKey())
+                    .append(": hardlink stubs=").append(reference.getValue()).append('\n');
+            } else {
+                matchedReferences++;
+                if (inode.special != reference.getValue()) {
+                    inodeCountMismatches++;
+                    report.append("COUNT_MISMATCH iNode").append(reference.getKey())
+                        .append(": Catalog linkCount=").append(inode.special)
+                        .append(", найдено stubs=").append(reference.getValue()).append('\n');
+                }
+            }
         }
-        if (inodeNames + privateDataEntries == 0) {
-            report.append("Явные кандидаты по имени/пути не обнаружены.\n");
-        } else if (inodeNames + privateDataEntries > listed) {
-            report.append("Показаны первые ").append(listed)
-                .append(" кандидатов; полный список находится в sidecar-аудите.\n");
+        int inodeWithoutStub = 0;
+        for (Long reference : inodeFiles.keySet()) {
+            if (!hardLinkReferences.containsKey(reference)) inodeWithoutStub++;
         }
-        report.append("Статус: кандидаты требуют проверки; это не подтверждение hardlink.\n");
+
+        report.append("Файлов iNode[число] внутри каталога метаданных: ")
+            .append(inodeNameCount).append('\n');
+        report.append("Hard link stubs (Finder hlnk/hfs+): ")
+            .append(hardLinkStubCount).append('\n');
+        report.append("Сопоставлено ссылок с iNode: ").append(matchedReferences).append('\n');
+        report.append("Ссылок без iNode: ").append(missingInodeTargets).append('\n');
+        report.append("iNode без stub: ").append(inodeWithoutStub).append('\n');
+        report.append("Несовпадений linkCount: ").append(inodeCountMismatches).append('\n');
+        report.append("Повторных iNode reference: ").append(duplicateInodeRefs)
+            .append("; некорректных имён: ").append(malformedInodeNames).append('\n');
+        report.append("special != 0 у прочих недевайсных записей: ")
+            .append(nonzeroSpecialOther).append('\n');
+        report.append("special у device-записей: ").append(deviceRecordsWithSpecial).append('\n');
+        if (details.length() > 0) {
+            report.append("Образцы hard link metadata:\n").append(details);
+        }
+        if (metadataFolder == null) {
+            report.append("Статус: структура hard link не подтверждена; каталог метаданных не найден.\n");
+        } else if (inodeNameCount > 0 && hardLinkStubCount > 0 &&
+                missingInodeTargets == 0 && duplicateInodeRefs == 0) {
+            report.append("Статус: обнаружены согласующиеся признаки HFS+ hard link; требуется проверка содержимого iNode data fork.\n");
+        } else {
+            report.append("Статус: полного набора признаков HFS+ hard link не обнаружено.\n");
+        }
     }
 
     private static void appendCatalogTargetAudit(StringBuilder report, Catalog catalog) {
