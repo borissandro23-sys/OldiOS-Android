@@ -535,6 +535,7 @@ public final class HfsxExtractor {
             appendCatalogTargetNameAudit(report, catalog);
             appendCatalogRawRecordAudit(report, catalog);
             appendFolderMetadataAudit(report, catalog);
+            appendMetadataConsistencyAudit(report, catalog);
             appendHardLinkCandidateAudit(report, catalog, hardLinkAuditCount);
             return report.toString();
         } catch (Exception e) {
@@ -716,6 +717,119 @@ public final class HfsxExtractor {
                 .append(", special=0x").append(String.format(Locale.US, "%08X", root.special))
                 .append('\n');
         }
+    }
+
+    private static void appendMetadataConsistencyAudit(StringBuilder report, Catalog catalog) {
+        report.append("\nHFSX BSD METADATA CONSISTENCY AUDIT\n");
+
+        int folderTypeMismatch = 0;
+        int folderZeroMode = 0;
+        int fileRegular = 0;
+        int fileSymlink = 0;
+        int fileOtherType = 0;
+        int fileZeroMode = 0;
+        int zeroOwner = 0;
+        int zeroGroup = 0;
+        Map<String, Integer> fileTypes = new java.util.TreeMap<>();
+        Map<String, Integer> specialByKind = new java.util.TreeMap<>();
+        Map<String, Integer> specialValues = new java.util.TreeMap<>();
+        Map<String, Integer> ownerCounts = new java.util.TreeMap<>();
+        Map<String, Integer> groupCounts = new java.util.TreeMap<>();
+
+        for (Folder folder : catalog.folders.values()) {
+            int type = folder.fileMode & 0xF000;
+            if (folder.fileMode == 0) folderZeroMode++;
+            if (type != 0x4000) folderTypeMismatch++;
+            if (folder.ownerId == 0) zeroOwner++;
+            if (folder.groupId == 0) zeroGroup++;
+            incrementCount(fileTypes, String.format(Locale.US, "folder:0x%04X", type));
+            incrementCount(specialByKind, "folder special=" + hex32(folder.special));
+            incrementCount(specialValues, hex32(folder.special));
+            incrementCount(ownerCounts, String.valueOf(folder.ownerId));
+            incrementCount(groupCounts, String.valueOf(folder.groupId));
+        }
+
+        for (FileEntry file : catalog.files) {
+            int type = file.fileMode & 0xF000;
+            String kind;
+            if (file.fileMode == 0) fileZeroMode++;
+            if (type == 0x8000) {
+                fileRegular++;
+                kind = "regular";
+            } else if (type == 0xA000) {
+                fileSymlink++;
+                kind = "symlink";
+            } else {
+                fileOtherType++;
+                kind = "other";
+            }
+            incrementCount(fileTypes, String.format(Locale.US, "%s:0x%04X", kind, type));
+            if (file.ownerId == 0) zeroOwner++;
+            if (file.groupId == 0) zeroGroup++;
+            incrementCount(specialByKind, kind + " special=" + hex32(file.special));
+            incrementCount(specialValues, hex32(file.special));
+            incrementCount(ownerCounts, String.valueOf(file.ownerId));
+            incrementCount(groupCounts, String.valueOf(file.groupId));
+        }
+
+        report.append("Папок с типом fileMode != S_IFDIR: ")
+            .append(folderTypeMismatch).append(" / ").append(catalog.folders.size()).append('\n');
+        report.append("Папок с fileMode=0: ").append(folderZeroMode).append('\n');
+        report.append("Файлов S_IFREG: ").append(fileRegular).append('\n');
+        report.append("Файлов S_IFLNK: ").append(fileSymlink).append('\n');
+        report.append("Файлов с другими типами mode: ").append(fileOtherType).append('\n');
+        report.append("Файлов с fileMode=0: ").append(fileZeroMode).append('\n');
+        report.append("Записей с ownerID=0: ").append(zeroOwner).append('\n');
+        report.append("Записей с groupID=0: ").append(zeroGroup).append('\n');
+
+        report.append("Типы Catalog records по fileMode:\n");
+        appendCountMap(report, fileTypes, 12);
+        report.append("special по типу записи:\n");
+        appendCountMap(report, specialByKind, 12);
+        report.append("Распределение special (до 10 значений):\n");
+        appendCountMap(report, specialValues, 10);
+        report.append("Наиболее частые ownerID (до 10):\n");
+        appendCountMap(report, ownerCounts, 10);
+        report.append("Наиболее частые groupID (до 10):\n");
+        appendCountMap(report, groupCounts, 10);
+
+        if (folderTypeMismatch == 0 && folderZeroMode == 0 &&
+            fileZeroMode == 0 && fileOtherType == 0) {
+            report.append("Проверка типов fileMode: структурных несоответствий не найдено.\n");
+        } else {
+            report.append("Проверка типов fileMode: обнаружены значения для дополнительной проверки.\n");
+        }
+        report.append("Проверка ownerID/groupID и special носит описательный характер; ")
+            .append("нулевые и нестандартные значения сами по себе не считаются ошибкой.\n");
+    }
+
+    private static void incrementCount(Map<String, Integer> counts, String key) {
+        Integer old = counts.get(key);
+        counts.put(key, old == null ? 1 : old + 1);
+    }
+
+    private static String hex32(long value) {
+        return String.format(Locale.US, "0x%08X", value);
+    }
+
+    private static void appendCountMap(StringBuilder report, Map<String, Integer> counts,
+            int limit) {
+        List<Map.Entry<String, Integer>> entries =
+            new ArrayList<>(counts.entrySet());
+        Collections.sort(entries, new Comparator<Map.Entry<String, Integer>>() {
+            @Override public int compare(Map.Entry<String, Integer> a,
+                    Map.Entry<String, Integer> b) {
+                int byCount = Integer.compare(b.getValue(), a.getValue());
+                return byCount != 0 ? byCount : a.getKey().compareTo(b.getKey());
+            }
+        });
+        int shown = 0;
+        for (Map.Entry<String, Integer> entry : entries) {
+            if (shown++ >= limit) break;
+            report.append("  ").append(entry.getKey()).append(" => ")
+                .append(entry.getValue()).append('\n');
+        }
+        if (entries.isEmpty()) report.append("  нет записей\n");
     }
 
     private static void appendHardLinkCandidateAudit(StringBuilder report, Catalog catalog,
