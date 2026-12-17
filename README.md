@@ -27,7 +27,7 @@ Implemented in the HFSX extraction path:
 - Catalog folder/file records and data-fork extent resolution.
 - Data-fork extraction with size and path-boundary checks.
 - HFS symbolic-link target collection in a sidecar manifest.
-- Catalog audits for selected symbolic-link targets, basename matches elsewhere in the Catalog, and raw Catalog record samples.
+- Catalog audits for selected symbolic-link targets, basename matches elsewhere in the Catalog, component-by-component tracing of missing target paths by parent CNID, and raw Catalog record samples.
 - HFS+ hard-link diagnostics that inspect the root metadata directory, its direct child records, `iNode[reference]` entries, and Finder `hlnk` / `hfs+` signatures.
 - Grouped reporting of file `fileMode`, Finder type/creator, and `special` values.
 - Parsing and grouped auditing of folder BSD metadata (`ownerID`, `groupID`, flags, `fileMode`, and `special`).
@@ -63,7 +63,7 @@ Stages describe project milestones, not guaranteed compatibility. Each stage mus
 ### Versioning
 
 - All development builds before the stable release use the **0.x.y** version series and are marked **Pre-release**.
-- Stage 4 development continues with patch releases such as 0.4.7 and later.
+- Stage 4 development continues with patch releases such as 0.4.8 and later.
 - **1.0.0** is reserved for the stable release after Stage 9 acceptance criteria and end-to-end tests are met.
 
 ## Build the Android APK
