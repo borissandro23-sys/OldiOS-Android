@@ -487,7 +487,7 @@ public final class HfsxExtractor {
             }
 
             int symlinkCount = writeSymlinkManifest(staging, catalog.files);
-            int hardLinkAuditCount = writeHardLinkAudit(staging, catalog.files);
+            int hardLinkAuditCount = writeHardLinkAudit(staging, catalog);
 
             // Keep the previous extraction until the new tree is completely ready.
             if (backup.exists() && !deleteRecursively(backup))
@@ -831,15 +831,26 @@ public final class HfsxExtractor {
         return value.toString();
     }
 
-    private static int writeHardLinkAudit(File staging, List<FileEntry> files) throws Exception {
+    private static int writeHardLinkAudit(File staging, Catalog catalog) throws Exception {
         File manifest = new File(staging, ".oldios-hardlink-audit.tsv");
+        Folder metadataFolder = null;
+        for (Folder folder : catalog.folders.values()) {
+            if (folder.parentId == 2L &&
+                folder.name.startsWith("\u0000\u0000\u0000\u0000") &&
+                folder.name.endsWith("HFS+ Private Data")) {
+                metadataFolder = folder;
+                break;
+            }
+        }
         int count = 0;
         try (FileOutputStream output = new FileOutputStream(manifest)) {
             output.write("path_b64\\tcnid\\tparent_cnid\\tsize\\tblocks\\tmode\\towner\\tgroup\\tadmin\\towner_flags\\tspecial\\tfinder_type\\tfinder_creator\\n".getBytes(StandardCharsets.US_ASCII));
-            for (FileEntry file : files) {
-                boolean inodeName = file.name.startsWith("iNode");
-                boolean privatePath = file.relativePath.contains(".HFS+ Private Directory Data");
-                if (file.dataFork.logicalSize != 0 && !inodeName && !privatePath) continue;
+            for (FileEntry file : catalog.files) {
+                boolean inodeName = metadataFolder != null && file.parentId == metadataFolder.id &&
+                    file.name.matches("iNode[0-9]+");
+                boolean metadataChild = metadataFolder != null && file.parentId == metadataFolder.id;
+                boolean hardLinkStub = "hlnk".equals(file.finderType) && "hfs+".equals(file.finderCreator);
+                if (file.dataFork.logicalSize != 0 && !inodeName && !metadataChild && !hardLinkStub) continue;
                 String path64 = android.util.Base64.encodeToString(file.relativePath.getBytes(StandardCharsets.UTF_8), android.util.Base64.NO_WRAP);
                 String line = path64 + "\\t" + file.id + "\\t" + file.parentId + "\\t" + file.dataFork.logicalSize + "\\t" + file.dataFork.totalBlocks + "\\t" + String.format(Locale.US, "0x%04X", file.fileMode) + "\\t" + file.ownerId + "\\t" + file.groupId + "\\t" + file.adminFlags + "\\t" + file.ownerFlags + "\\t" + file.special + "\\t" + file.finderType + "\\t" + file.finderCreator + "\\n";
                 output.write(line.getBytes(StandardCharsets.UTF_8));
