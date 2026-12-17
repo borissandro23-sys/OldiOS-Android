@@ -511,6 +511,7 @@ public final class HfsxExtractor {
                 .append("Extended attributes и метаданные Finder: не извлекались\n")
                 .append("Каталог результата: ").append(destination.getAbsolutePath()).append('\n')
                 .append("Проверка записи: все data fork записаны с ожидаемой длиной.");
+            appendCatalogTargetAudit(report, catalog);
             return report.toString();
         } catch (Exception e) {
             if (staging.exists()) deleteRecursively(staging);
@@ -582,6 +583,42 @@ public final class HfsxExtractor {
                 throw new IOException("CNID повторяется у файла/папки: " + file.id);
         }
         return catalog;
+    }
+
+    private static void appendCatalogTargetAudit(StringBuilder report, Catalog catalog) {
+        report.append("\\nHFSX CATALOG TARGET AUDIT\\n");
+        report.append("Проверка выполняется по исходным записям Catalog, до извлечения файлов.\\n");
+        appendCatalogTarget(report, catalog,
+            "System/Library/Frameworks/IOKit.framework/Versions/A/Resources", true);
+        appendCatalogTarget(report, catalog,
+            "System/Library/PrivateFrameworks/GPUSupport.framework/PrivateHeaders", true);
+        appendCatalogTarget(report, catalog,
+            "System/Library/Filesystems/msdos.fs/Contents/Resources/newfs_msdos", false);
+    }
+
+    private static void appendCatalogTarget(StringBuilder report, Catalog catalog,
+            String expectedPath, boolean directoryExpected) {
+        for (Folder folder : catalog.folders.values()) {
+            if (expectedPath.equals(folder.relativePath)) {
+                report.append("FOUND_DIRECTORY: ").append(expectedPath)
+                    .append(" [CNID=").append(folder.id)
+                    .append(", parent CNID=").append(folder.parentId).append("]\\n");
+                return;
+            }
+        }
+        for (FileEntry file : catalog.files) {
+            if (expectedPath.equals(file.relativePath)) {
+                report.append("FOUND_FILE: ").append(expectedPath)
+                    .append(" [CNID=").append(file.id)
+                    .append(", parent CNID=").append(file.parentId)
+                    .append(", size=").append(file.dataFork.logicalSize)
+                    .append(", mode=0x")
+                    .append(String.format(Locale.US, "%04X", file.fileMode)).append("]\\n");
+                return;
+            }
+        }
+        report.append("MISSING_IN_CATALOG: ").append(expectedPath)
+            .append(directoryExpected ? " [ожидался каталог]" : " [ожидался файл]").append('\\n');
     }
 
     private static String fourCC(byte[] bytes, int offset) {
