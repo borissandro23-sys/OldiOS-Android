@@ -523,6 +523,7 @@ public final class HfsxExtractor {
                 .append("Каталог результата: ").append(destination.getAbsolutePath()).append('\n')
                 .append("Проверка записи: все data fork записаны с ожидаемой длиной.");
             appendCatalogTargetAudit(report, catalog);
+            appendCatalogTargetNameAudit(report, catalog);
             appendCatalogRawRecordAudit(report, catalog);
             appendHardLinkCandidateAudit(report, catalog, hardLinkAuditCount);
             return report.toString();
@@ -686,6 +687,50 @@ public final class HfsxExtractor {
                 .append(", совпадений=").append(metadataFolderCandidates).append('\n');
         }
 
+        if (metadataFolder != null) {
+            int directFiles = 0;
+            int directFolders = 0;
+            report.append("Содержимое каталога метаданных (прямые дочерние записи):\\n");
+            for (Folder folder : catalog.folders.values()) {
+                if (folder.parentId == metadataFolder.id) {
+                    directFolders++;
+                    if (directFolders + directFiles <= 40) {
+                        report.append("  DIR ").append(escapeCatalogName(folder.name))
+                            .append(" [CNID=").append(folder.id).append("]\\n");
+                    }
+                }
+            }
+            for (FileEntry file : catalog.files) {
+                if (file.parentId == metadataFolder.id) {
+                    directFiles++;
+                    if (directFolders + directFiles <= 40) {
+                        report.append("  FILE ").append(escapeCatalogName(file.name))
+                            .append(" [CNID=").append(file.id)
+                            .append(", size=").append(file.dataFork.logicalSize)
+                            .append(", Finder=").append(file.finderType).append("/")
+                            .append(file.finderCreator).append(", special=").append(file.special).append("]\\n");
+                    }
+                }
+            }
+            report.append("Прямых дочерних записей: папок=").append(directFolders)
+                .append(", файлов=").append(directFiles).append('\\n');
+        }
+
+        Map<String, Integer> specialPatterns = new java.util.TreeMap<>();
+        for (FileEntry file : catalog.files) {
+            String pattern = String.format(Locale.US, "mode=0x%04X Finder=%s/%s special=0x%08X",
+                file.fileMode, file.finderType, file.finderCreator, file.special);
+            Integer count = specialPatterns.get(pattern);
+            specialPatterns.put(pattern, count == null ? 1 : count + 1);
+        }
+        report.append("Распределение fileMode/Finder/special (до 20 групп):\\n");
+        int patternShown = 0;
+        for (Map.Entry<String, Integer> entry : specialPatterns.entrySet()) {
+            if (patternShown++ >= 20) break;
+            report.append("  ").append(entry.getKey()).append(" => ")
+                .append(entry.getValue()).append('\\n');
+        }
+
         Map<Long, FileEntry> inodeFiles = new HashMap<>();
         Map<Long, Integer> hardLinkReferences = new HashMap<>();
         int inodeNameCount = 0;
@@ -783,6 +828,44 @@ public final class HfsxExtractor {
             report.append("Статус: обнаружены согласующиеся признаки HFS+ hard link; требуется проверка содержимого iNode data fork.\n");
         } else {
             report.append("Статус: полного набора признаков HFS+ hard link не обнаружено.\n");
+        }
+    }
+
+    private static String escapeCatalogName(String name) {
+        if (name == null) return "<null>";
+        StringBuilder escaped = new StringBuilder();
+        for (int i = 0; i < name.length(); i++) {
+            char c = name.charAt(i);
+            if (c == 0) escaped.append("\\\\0");
+            else if (Character.isISOControl(c)) escaped.append(String.format(Locale.US, "\\\\u%04X", (int) c));
+            else escaped.append(c);
+        }
+        return escaped.toString();
+    }
+
+    private static void appendCatalogTargetNameAudit(StringBuilder report, Catalog catalog) {
+        report.append("\\nHFSX TARGET BASENAME AUDIT\\n");
+        String[] names = {"Resources", "PrivateHeaders", "newfs_msdos"};
+        for (String expected : names) {
+            int matches = 0;
+            for (Folder folder : catalog.folders.values()) {
+                if (expected.equals(folder.name)) {
+                    matches++;
+                    report.append("FOLDER ").append(expected).append(" => ")
+                        .append(folder.relativePath).append(" [CNID=").append(folder.id)
+                        .append(", parent=").append(folder.parentId).append("]\\n");
+                }
+            }
+            for (FileEntry file : catalog.files) {
+                if (expected.equals(file.name)) {
+                    matches++;
+                    report.append("FILE ").append(expected).append(" => ")
+                        .append(file.relativePath).append(" [CNID=").append(file.id)
+                        .append(", parent=").append(file.parentId)
+                        .append(", size=").append(file.dataFork.logicalSize).append("]\\n");
+                }
+            }
+            if (matches == 0) report.append("NO_BASENAME_MATCH: ").append(expected).append('\\n');
         }
     }
 
