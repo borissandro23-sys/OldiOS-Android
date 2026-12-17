@@ -512,6 +512,7 @@ public final class HfsxExtractor {
                 .append("Каталог результата: ").append(destination.getAbsolutePath()).append('\n')
                 .append("Проверка записи: все data fork записаны с ожидаемой длиной.");
             appendCatalogTargetAudit(report, catalog);
+            appendHardLinkCandidateAudit(report, catalog, hardLinkAuditCount);
             return report.toString();
         } catch (Exception e) {
             if (staging.exists()) deleteRecursively(staging);
@@ -583,6 +584,47 @@ public final class HfsxExtractor {
                 throw new IOException("CNID повторяется у файла/папки: " + file.id);
         }
         return catalog;
+    }
+
+    private static void appendHardLinkCandidateAudit(StringBuilder report, Catalog catalog,
+            int auditRecordCount) {
+        report.append("\\nHFS+ HARDLINK CANDIDATE AUDIT\\n");
+        report.append("Записей в полном sidecar-аудите: ").append(auditRecordCount).append('\\n');
+        int inodeNames = 0;
+        int privateDataEntries = 0;
+        int specialEntries = 0;
+        int listed = 0;
+        for (FileEntry file : catalog.files) {
+            boolean inodeName = file.name.startsWith("iNode");
+            boolean privatePath = file.relativePath != null &&
+                file.relativePath.contains(".HFS+ Private Directory Data");
+            if (inodeName) inodeNames++;
+            if (privatePath) privateDataEntries++;
+            if (file.special != 0) specialEntries++;
+            if (!inodeName && !privatePath) continue;
+            if (listed < 30) {
+                report.append("CANDIDATE: ").append(file.relativePath)
+                    .append(" [CNID=").append(file.id)
+                    .append(", parent=").append(file.parentId)
+                    .append(", size=").append(file.dataFork.logicalSize)
+                    .append(", blocks=").append(file.dataFork.totalBlocks)
+                    .append(", mode=0x")
+                    .append(String.format(Locale.US, "%04X", file.fileMode))
+                    .append(", special=").append(file.special).append("]\\n");
+                listed++;
+            }
+        }
+        report.append("Имена iNode*: ").append(inodeNames).append('\\n');
+        report.append("Записи в HFS+ Private Directory Data: ")
+            .append(privateDataEntries).append('\\n');
+        report.append("Записи с ненулевым special: ").append(specialEntries).append('\\n');
+        if (inodeNames + privateDataEntries == 0) {
+            report.append("Явные кандидаты по имени/пути не обнаружены.\\n");
+        } else if (inodeNames + privateDataEntries > listed) {
+            report.append("Показаны первые ").append(listed)
+                .append(" кандидатов; полный список находится в sidecar-аудите.\\n");
+        }
+        report.append("Статус: кандидаты требуют проверки; это не подтверждение hardlink.\\n");
     }
 
     private static void appendCatalogTargetAudit(StringBuilder report, Catalog catalog) {
