@@ -690,13 +690,13 @@ public final class HfsxExtractor {
         if (metadataFolder != null) {
             int directFiles = 0;
             int directFolders = 0;
-            report.append("Содержимое каталога метаданных (прямые дочерние записи):\\n");
+            report.append("Содержимое каталога метаданных (прямые дочерние записи):\n");
             for (Folder folder : catalog.folders.values()) {
                 if (folder.parentId == metadataFolder.id) {
                     directFolders++;
                     if (directFolders + directFiles <= 40) {
                         report.append("  DIR ").append(escapeCatalogName(folder.name))
-                            .append(" [CNID=").append(folder.id).append("]\\n");
+                            .append(" [CNID=").append(folder.id).append("]\n");
                     }
                 }
             }
@@ -708,12 +708,12 @@ public final class HfsxExtractor {
                             .append(" [CNID=").append(file.id)
                             .append(", size=").append(file.dataFork.logicalSize)
                             .append(", Finder=").append(file.finderType).append("/")
-                            .append(file.finderCreator).append(", special=").append(file.special).append("]\\n");
+                            .append(file.finderCreator).append(", special=").append(file.special).append("]\n");
                     }
                 }
             }
             report.append("Прямых дочерних записей: папок=").append(directFolders)
-                .append(", файлов=").append(directFiles).append('\\n');
+                .append(", файлов=").append(directFiles).append('\n');
         }
 
         Map<String, Integer> specialPatterns = new java.util.TreeMap<>();
@@ -723,12 +723,12 @@ public final class HfsxExtractor {
             Integer count = specialPatterns.get(pattern);
             specialPatterns.put(pattern, count == null ? 1 : count + 1);
         }
-        report.append("Распределение fileMode/Finder/special (до 20 групп):\\n");
+        report.append("Распределение fileMode/Finder/special (до 20 групп):\n");
         int patternShown = 0;
         for (Map.Entry<String, Integer> entry : specialPatterns.entrySet()) {
             if (patternShown++ >= 20) break;
             report.append("  ").append(entry.getKey()).append(" => ")
-                .append(entry.getValue()).append('\\n');
+                .append(entry.getValue()).append('\n');
         }
 
         Map<Long, FileEntry> inodeFiles = new HashMap<>();
@@ -844,7 +844,7 @@ public final class HfsxExtractor {
     }
 
     private static void appendCatalogTargetNameAudit(StringBuilder report, Catalog catalog) {
-        report.append("\\nHFSX TARGET BASENAME AUDIT\\n");
+        report.append("\nHFSX TARGET BASENAME AUDIT\n");
         String[] names = {"Resources", "PrivateHeaders", "newfs_msdos"};
         for (String expected : names) {
             int matches = 0;
@@ -853,7 +853,7 @@ public final class HfsxExtractor {
                     matches++;
                     report.append("FOLDER ").append(expected).append(" => ")
                         .append(folder.relativePath).append(" [CNID=").append(folder.id)
-                        .append(", parent=").append(folder.parentId).append("]\\n");
+                        .append(", parent=").append(folder.parentId).append("]\n");
                 }
             }
             for (FileEntry file : catalog.files) {
@@ -862,10 +862,10 @@ public final class HfsxExtractor {
                     report.append("FILE ").append(expected).append(" => ")
                         .append(file.relativePath).append(" [CNID=").append(file.id)
                         .append(", parent=").append(file.parentId)
-                        .append(", size=").append(file.dataFork.logicalSize).append("]\\n");
+                        .append(", size=").append(file.dataFork.logicalSize).append("]\n");
                 }
             }
-            if (matches == 0) report.append("NO_BASENAME_MATCH: ").append(expected).append('\\n');
+            if (matches == 0) report.append("NO_BASENAME_MATCH: ").append(expected).append('\n');
         }
     }
 
