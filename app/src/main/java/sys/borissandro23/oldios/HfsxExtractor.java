@@ -1089,6 +1089,103 @@ public final class HfsxExtractor {
         return escaped.toString();
     }
 
+    private static void appendCatalogMissingTargetInvestigation(StringBuilder report, Catalog catalog) {
+        report.append("\\nHFSX MISSING TARGET INVESTIGATION\\n");
+        report.append("Путь проверяется покомпонентно по исходным parent CNID и именам Catalog.\\n");
+        appendCatalogPathTrace(report, catalog,
+            "System/Library/Frameworks/IOKit.framework/Versions/A/Resources");
+        appendCatalogPathTrace(report, catalog,
+            "System/Library/PrivateFrameworks/GPUSupport.framework/PrivateHeaders");
+        appendCatalogPathTrace(report, catalog,
+            "System/Library/Filesystems/msdos.fs/Contents/Resources/newfs_msdos");
+    }
+
+    private static void appendCatalogPathTrace(StringBuilder report, Catalog catalog,
+            String expectedPath) {
+        report.append("PATH: ").append(expectedPath).append('\\n');
+        String[] parts = expectedPath.split("/");
+        long parentId = 2L;
+        StringBuilder resolved = new StringBuilder();
+        for (int i = 0; i < parts.length; i++) {
+            String component = parts[i];
+            Folder foundFolder = null;
+            FileEntry foundFile = null;
+            int matches = 0;
+            for (Folder folder : catalog.folders.values()) {
+                if (folder.parentId == parentId && component.equals(folder.name)) {
+                    foundFolder = folder;
+                    matches++;
+                }
+            }
+            for (FileEntry file : catalog.files) {
+                if (file.parentId == parentId && component.equals(file.name)) {
+                    foundFile = file;
+                    matches++;
+                }
+            }
+            if (matches == 1 && foundFolder != null) {
+                if (resolved.length() > 0) resolved.append('/');
+                resolved.append(component);
+                report.append("  FOUND_DIR: ").append(component)
+                    .append(" [CNID=").append(foundFolder.id)
+                    .append(", parent=").append(foundFolder.parentId)
+                    .append(", mode=0x")
+                    .append(String.format(Locale.US, "%04X", foundFolder.fileMode))
+                    .append("]\\n");
+                parentId = foundFolder.id;
+                continue;
+            }
+            if (matches == 1 && foundFile != null) {
+                if (resolved.length() > 0) resolved.append('/');
+                resolved.append(component);
+                report.append(i == parts.length - 1 ? "  FOUND_FILE: " : "  BLOCKED_BY_FILE: ")
+                    .append(component).append(" [CNID=").append(foundFile.id)
+                    .append(", parent=").append(foundFile.parentId)
+                    .append(", size=").append(foundFile.dataFork.logicalSize)
+                    .append(", mode=0x")
+                    .append(String.format(Locale.US, "%04X", foundFile.fileMode))
+                    .append(", special=0x")
+                    .append(String.format(Locale.US, "%08X", foundFile.special))
+                    .append(", Finder=").append(foundFile.finderType).append('/')
+                    .append(foundFile.finderCreator).append("]\\n");
+                if (i != parts.length - 1)
+                    report.append("  TRACE_STOP: промежуточный компонент является файлом.\\n");
+                return;
+            }
+            if (matches > 1) {
+                report.append("  AMBIGUOUS_COMPONENT: ").append(component)
+                    .append(" [совпадений=").append(matches).append(", parent=")
+                    .append(parentId).append("]\\n");
+                return;
+            }
+            report.append("  MISSING_COMPONENT: ").append(component)
+                .append(" [parent CNID=").append(parentId).append("]\\n");
+            int sameName = 0;
+            for (Folder folder : catalog.folders.values()) {
+                if (component.equals(folder.name)) {
+                    sameName++;
+                    report.append("    FOLDER_CANDIDATE: ").append(folder.relativePath)
+                        .append(" [CNID=").append(folder.id).append(", parent=")
+                        .append(folder.parentId).append("]\\n");
+                }
+            }
+            for (FileEntry file : catalog.files) {
+                if (component.equals(file.name)) {
+                    sameName++;
+                    report.append("    FILE_CANDIDATE: ").append(file.relativePath)
+                        .append(" [CNID=").append(file.id).append(", parent=")
+                        .append(file.parentId).append(", size=")
+                        .append(file.dataFork.logicalSize).append(", mode=0x")
+                        .append(String.format(Locale.US, "%04X", file.fileMode))
+                        .append(", Finder=").append(file.finderType).append('/')
+                        .append(file.finderCreator).append("]\\n");
+                }
+            }
+            if (sameName == 0) report.append("    SAME_NAME_CANDIDATES: 0\\n");
+            return;
+        }
+    }
+
     private static void appendCatalogTargetNameAudit(StringBuilder report, Catalog catalog) {
         report.append("\nHFSX TARGET BASENAME AUDIT\n");
         String[] names = {"Resources", "PrivateHeaders", "newfs_msdos"};
