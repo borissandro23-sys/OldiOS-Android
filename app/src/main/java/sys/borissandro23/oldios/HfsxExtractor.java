@@ -836,8 +836,8 @@ public final class HfsxExtractor {
         StringBuilder escaped = new StringBuilder();
         for (int i = 0; i < name.length(); i++) {
             char c = name.charAt(i);
-            if (c == 0) escaped.append("\\\\0");
-            else if (Character.isISOControl(c)) escaped.append(String.format(Locale.US, "\\\\u%04X", (int) c));
+            if (c == 0) escaped.append("\\0");
+            else if (Character.isISOControl(c)) escaped.append(String.format(Locale.US, "\\u%04X", (int) c));
             else escaped.append(c);
         }
         return escaped.toString();
