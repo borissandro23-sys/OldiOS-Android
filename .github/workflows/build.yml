@@ -21,10 +21,9 @@ jobs:
         id: version
         shell: bash
         run: |
-          PATCH=$((GITHUB_RUN_NUMBER - 118))
-          if [ "$PATCH" -lt 0 ]; then PATCH=0; fi
-          echo "name=0.3.$PATCH" >> "$GITHUB_OUTPUT"
-          echo "tag=v0.3.$PATCH" >> "$GITHUB_OUTPUT"
+          VERSION="0.4.0"
+          echo "name=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "tag=v$VERSION" >> "$GITHUB_OUTPUT"
 
       - name: Verify native build tools
         run: |
