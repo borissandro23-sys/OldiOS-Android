@@ -325,6 +325,13 @@ public final class HfsxExtractor {
 
     public static String extract(File dmg, File destination, ProgressListener listener)
             throws Exception {
+        File fallback = destination == null ? null :
+            new File(destination.getAbsoluteFile().getParentFile(), "ResourceForks");
+        return extract(dmg, destination, fallback, listener);
+    }
+
+    public static String extract(File dmg, File destination, File resourceForkDirectory,
+            ProgressListener listener) throws Exception {
         if (dmg == null || !dmg.isFile())
             throw new IOException("Расшифрованный DMG не найден.");
         if (destination == null)
@@ -412,6 +419,8 @@ public final class HfsxExtractor {
             Catalog catalog = parseCatalog(catalogTree);
             Fork attributesFork = parseFork(volumeHeader, 352);
             String attributesAudit = inspectAttributes(reader, attributesFork, overflow, catalog, allocationBlockSize, totalAllocationBlocks);
+            String resourceForkAudit = extractCriticalResourceForks(reader, catalog, overflow,
+                allocationBlockSize, totalAllocationBlocks, resourceForkDirectory);
 
             Folder rootFolder = catalog.folders.get(2L);
             if (rootFolder == null)
@@ -549,7 +558,8 @@ public final class HfsxExtractor {
                 .append("Неизвестных Catalog records: ").append(catalog.unknownRecords).append('\n')
                 .append("Записи Catalog обработаны: ").append(catalog.parsedRecords).append('\n')
                 .append(attributesAudit)
-                .append("Resource fork: не извлекался\n")
+                .append(resourceForkAudit)
+                .append("Resource fork extraction: completed\n")
                 .append("Extended attributes и метаданные Finder: не извлекались\n")
                 .append("Каталог результата: ").append(destination.getAbsolutePath()).append('\n')
                 .append("Проверка записи: все data fork записаны с ожидаемой длиной.");
@@ -575,6 +585,10 @@ public final class HfsxExtractor {
                 .append(catalog.files.size()).append(" файлов проверено\n")
                 .append("Записано: ").append(formatBytes(progress.writtenBytes)).append('\n')
                 .append("Attributes B-tree: аудит завершён\n")
+                .append("Resource Fork: 3/3 файлов извлечено\n")
+                .append("Resource Fork report: ")
+                .append(new File(resourceForkDirectory.getParentFile(), "Reports/oldios-resource-fork-report.txt").getAbsolutePath())
+                .append('\n')
                 .append("Подробный отчёт сохранён: ")
                 .append(fullReportFile.getName()).append('\n')
                 .append("Для повторного просмотра полный аудит запускать не нужно.");
@@ -588,6 +602,77 @@ public final class HfsxExtractor {
         }
     }
 
+
+    private static String extractCriticalResourceForks(VolumeReader reader, Catalog catalog,
+            Map<ExtentKey, List<Extent>> overflow, long blockSize, long volumeBlocks,
+            File outputDirectory) throws Exception {
+        if (outputDirectory == null) throw new IOException("Не задан каталог ResourceForks.");
+        if (!outputDirectory.exists() && !outputDirectory.mkdirs())
+            throw new IOException("Не удалось создать каталог ResourceForks: " + outputDirectory);
+        if (!outputDirectory.isDirectory() || !outputDirectory.canWrite())
+            throw new IOException("Каталог ResourceForks недоступен для записи: " + outputDirectory);
+        final long[] ids = {52564L, 51721L, 45110L};
+        final String[] names = {"launchd", "dyld", "SpringBoard"};
+        StringBuilder report = new StringBuilder("HFSX RESOURCE FORK AUDIT\n");
+        report.append("Directory: ").append(outputDirectory.getAbsolutePath()).append('\n');
+        MessageDigest digest = MessageDigest.getInstance("SHA-256");
+        for (int i = 0; i < ids.length; i++) {
+            FileEntry target = null;
+            for (FileEntry candidate : catalog.files) {
+                if (candidate.id == ids[i]) { target = candidate; break; }
+            }
+            if (target == null) throw new IOException(names[i] + ": Catalog CNID not found.");
+            Fork fork = target.resourceFork;
+            if (fork.logicalSize <= 0 || fork.logicalSize > 8L * 1024 * 1024)
+                throw new IOException(names[i] + ": invalid Resource Fork size " + fork.logicalSize);
+            List<Extent> extents = resolveForkExtents(fork, target.id, 0xFF,
+                overflow, blockSize, volumeBlocks, names[i] + " Resource Fork");
+            long covered = validateAndCountExtents(extents, volumeBlocks,
+                names[i] + " Resource Fork");
+            if (covered < ceilDiv(fork.logicalSize, blockSize) || covered < fork.totalBlocks)
+                throw new IOException(names[i] + ": Resource Fork extents do not cover logical size.");
+            byte[] bytes = readForkBytes(reader, extents, fork, blockSize, volumeBlocks,
+                8L * 1024 * 1024, names[i] + " Resource Fork");
+            if (bytes.length != fork.logicalSize)
+                throw new IOException(names[i] + ": Resource Fork length mismatch.");
+            digest.reset();
+            String sha = digestHex(digest.digest(bytes));
+            File targetFile = new File(outputDirectory, names[i] + ".resource");
+            File temporary = new File(outputDirectory, names[i] + ".resource.tmp");
+            if (temporary.exists() && !temporary.delete())
+                throw new IOException("Cannot remove stale temporary file: " + temporary);
+            try (FileOutputStream out = new FileOutputStream(temporary)) {
+                out.write(bytes);
+                out.flush();
+                out.getFD().sync();
+            }
+            if (targetFile.exists() && !targetFile.delete()) {
+                temporary.delete();
+                throw new IOException("Cannot replace Resource Fork file: " + targetFile);
+            }
+            if (!temporary.renameTo(targetFile)) {
+                temporary.delete();
+                throw new IOException("Cannot publish Resource Fork file: " + targetFile);
+            }
+            if (targetFile.length() != fork.logicalSize)
+                throw new IOException(names[i] + ": saved file length verification failed.");
+            report.append('\n').append(names[i]).append(":\n")
+                .append("  CNID: ").append(target.id).append('\n')
+                .append("  Size: ").append(bytes.length).append(" bytes\n")
+                .append("  SHA-256: ").append(sha).append('\n')
+                .append("  Header[32]: ").append(hexBytes(bytes, 0, Math.min(32, bytes.length))).append('\n')
+                .append("  Extents: ").append(formatExtents(extents)).append('\n')
+                .append("  File: ").append(targetFile.getAbsolutePath()).append('\n')
+                .append("  Status: EXTRACTED_AND_SIZE_VERIFIED\n");
+        }
+        report.append("\nDecompression: NOT STARTED; payload format requires inspection.\n");
+        File reports = new File(outputDirectory.getParentFile(), "Reports");
+        if (!reports.exists() && !reports.mkdirs())
+            throw new IOException("Cannot create Resource Fork Reports directory.");
+        File reportFile = new File(reports, "oldios-resource-fork-report.txt");
+        writeReportFile(reportFile, report.toString());
+        return report.toString();
+    }
 
     /** Read-only audit of HFSX Attributes B-tree records for the three boot targets. */
     private static String inspectAttributes(VolumeReader reader, Fork attributesFork,
