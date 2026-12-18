@@ -271,10 +271,10 @@ public final class RootFsInspector {
     }
 
     private static void appendCriticalForkManifestAudit(StringBuilder report, File root) {
-        report.append("HFSX CRITICAL DATA FORK / EXTENTS AUDIT\\n");
+        report.append("HFSX CRITICAL DATA FORK / EXTENTS AUDIT\n");
         File manifest = new File(root, ".oldios-critical-forks.tsv");
         if (!manifest.isFile()) {
-            report.append("Manifest: отсутствует; повторите извлечение на версии с поддержкой аудита.\\n");
+            report.append("Manifest: отсутствует; повторите извлечение на версии с поддержкой аудита.\n");
             return;
         }
         Map<String, String[]> records = new HashMap<>();
@@ -295,7 +295,7 @@ public final class RootFsInspector {
             }
         } catch (IOException e) {
             report.append("Manifest read error: ").append(e.getClass().getSimpleName())
-                .append(": ").append(e.getMessage()).append('\\n');
+                .append(": ").append(e.getMessage()).append('\n');
             return;
         }
         String[] names = {"launchd", "dyld", "SpringBoard", "IOKit", "System",
@@ -315,7 +315,7 @@ public final class RootFsInspector {
             String[] fields = records.get(targets[i]);
             report.append("- ").append(names[i]).append(": ");
             if (fields == null) {
-                report.append("NOT_IN_CATALOG; path=").append(targets[i]).append('\\n');
+                report.append("NOT_IN_CATALOG; path=").append(targets[i]).append('\n');
                 continue;
             }
             catalogFound++;
@@ -339,13 +339,13 @@ public final class RootFsInspector {
                 try { report.append("; SHA-256=").append(sha256(extracted)); }
                 catch (Exception e) { report.append("; SHA-256=ERROR"); }
             }
-            report.append('\\n');
+            report.append('\n');
         }
         report.append("Итого: Catalog=").append(catalogFound).append('/').append(targets.length)
             .append("; Catalog zero=").append(catalogZero).append("; size OK=").append(sizeOk)
-            .append("; extraction mismatch=").append(mismatch).append('\\n');
+            .append("; extraction mismatch=").append(mismatch).append('\n');
         report.append("CATALOG_ZERO: исходный logicalSize равен нулю; EXTRACTION_MISMATCH: ")
-            .append("размер извлечённого файла не совпадает с Catalog.\\n");
+            .append("размер извлечённого файла не совпадает с Catalog.\n");
     }
 
     private static long parseLong(String value, long fallback) {
