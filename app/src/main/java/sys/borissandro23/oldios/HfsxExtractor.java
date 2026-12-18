@@ -567,16 +567,16 @@ public final class HfsxExtractor {
             File fullReportFile = new File(destination, ".oldios-full-extraction-report.txt");
             writeReportFile(fullReportFile, report.toString());
 
-            StringBuilder summary = new StringBuilder("ИЗВЛЕЧЕНИЕ HFSX ЗАВЕРШЕНО\\n");
+            StringBuilder summary = new StringBuilder("ИЗВЛЕЧЕНИЕ HFSX ЗАВЕРШЕНО\n");
             summary.append("Файлов: ").append(progress.completedFiles).append(" / ")
-                .append(catalog.files.size()).append('\\n')
-                .append("Папок: ").append(createdDirectories).append('\\n')
+                .append(catalog.files.size()).append('\n')
+                .append("Папок: ").append(createdDirectories).append('\n')
                 .append("SHA-256: ").append(integrity.files).append(" / ")
-                .append(catalog.files.size()).append(" файлов проверено\\n")
-                .append("Записано: ").append(formatBytes(progress.writtenBytes)).append('\\n')
-                .append("Attributes B-tree: аудит завершён\\n")
+                .append(catalog.files.size()).append(" файлов проверено\n")
+                .append("Записано: ").append(formatBytes(progress.writtenBytes)).append('\n')
+                .append("Attributes B-tree: аудит завершён\n")
                 .append("Подробный отчёт сохранён: ")
-                .append(fullReportFile.getName()).append('\\n')
+                .append(fullReportFile.getName()).append('\n')
                 .append("Для повторного просмотра полный аудит запускать не нужно.");
             return summary.toString();
         } catch (Exception e) {
