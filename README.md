@@ -37,7 +37,7 @@ Implemented in the HFSX extraction path:
 - RootFS structure auditing for CNID uniqueness, root-folder identity, parent references, resolved Catalog paths, duplicate sibling names, and symbolic-link manifest coverage.
 
 The current extractor has known limits:
-- Extended attributes and Finder metadata are not restored. The three critical Resource Fork payloads (`launchd`, `dyld`, `SpringBoard`) are now extracted separately and audited by byte length, SHA-256, header bytes, and extent coverage. A conservative `decmpfs` type-4 decoder now probes the Resource Manager data area, validates chunk tables and Zlib/raw chunks, and publishes output only after size, SHA-256, and 32-bit ARM Mach-O header checks pass. The actual chunk layout still needs confirmation against the device files; a failed probe is reported without publishing a partial executable.
+- Extended attributes and Finder metadata are not restored. The three critical Resource Fork payloads (`launchd`, `dyld`, `SpringBoard`) are now extracted separately and audited by byte length, SHA-256, header bytes, and extent coverage. A conservative `decmpfs` type-4 decoder now probes the Resource Manager data area, validates chunk tables and Zlib/raw chunks, and publishes output only after size, SHA-256, and 32-bit ARM Mach-O header checks pass. Version 0.4.22 fixes unsigned 32-bit Mach-O magic parsing. The device report confirmed the decoded headers: `CE FA ED FE` is the little-endian 32-bit Mach-O magic, CPU type 12 (ARM), subtype 9 (ARMv7), with `MH_EXECUTE` for launchd/SpringBoard and `MH_DYLINKER` for dyld. The previous probe rejected these valid headers because Java sign-extended the 32-bit magic when converting it to `long`. The decoder now converts it with `Integer.toUnsignedLong()` before comparing. Successful header validation still does not prove that the complete executable or its dependencies are valid.
 - Extended attributes and Finder metadata are not restored.
 - Original owner/group IDs and POSIX permissions are not applied to extracted Android files.
 - HFS symbolic links are recorded and resolved virtually by the inspector; native filesystem symlinks are not created.
@@ -94,7 +94,7 @@ Stages describe project milestones, not guaranteed compatibility. Each stage mus
 
 ### Versioning
 
-- Current development version: **0.4.19**.
+- Current development version: **0.4.22**.
 - All development builds before the stable release use the **0.x.y** version series and are marked **Pre-release**.
 - Stage 4 development continues with patch releases such as 0.4.12 and later.
 - **1.0.0** is reserved for the stable release after Stage 9 acceptance criteria and end-to-end tests are met.
