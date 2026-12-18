@@ -1410,8 +1410,8 @@ public final class HfsxExtractor {
     }
 
     private static void appendCriticalForkAudit(StringBuilder report, Catalog catalog, File root) {
-        report.append("\\nHFSX CRITICAL DATA FORK / EXTENTS AUDIT\\n");
-        report.append("Размеры и extents берутся из исходных File records Catalog.\\n");
+        report.append("\nHFSX CRITICAL DATA FORK / EXTENTS AUDIT\n");
+        report.append("Размеры и extents берутся из исходных File records Catalog.\n");
         String[][] targets = {
             {"launchd", "sbin/launchd"},
             {"dyld", "usr/lib/dyld"},
@@ -1436,7 +1436,7 @@ public final class HfsxExtractor {
             }
             report.append("- ").append(target[0]).append(": ");
             if (match == null) {
-                report.append("NOT_IN_CATALOG; path=").append(target[1]).append('\\n');
+                report.append("NOT_IN_CATALOG; path=").append(target[1]).append('\n');
                 continue;
             }
             found++;
@@ -1457,14 +1457,14 @@ public final class HfsxExtractor {
                 .append("; resolvedExtents=").append(formatExtents(match.resolvedExtents))
                 .append("; extracted=").append(exists ? actual + " bytes" : "MISSING")
                 .append("; sizeCheck=").append(matches ? "OK" : "MISMATCH")
-                .append('\\n');
+                .append('\n');
         }
         report.append("Итого: найдено Catalog=").append(found).append("/").append(targets.length)
             .append("; с ненулевым logicalSize=").append(nonzeroCatalog)
             .append("; несоответствий извлечения=").append(extractedMismatch).append('/').append(targets.length)
-            .append('\\n');
+            .append('\n');
         report.append("Если logicalSize=0 в Catalog, нулевой файл задан исходной записью; ");
-        report.append("если logicalSize>0, но extracted=0 или MISSING, проблема возникла после чтения Catalog.\\n");
+        report.append("если logicalSize>0, но extracted=0 или MISSING, проблема возникла после чтения Catalog.\n");
     }
 
     private static String formatExtents(List<Extent> extents) {
