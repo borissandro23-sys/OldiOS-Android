@@ -19,9 +19,9 @@ import java.util.zip.Inflater;
 public final class DecmpfsType4Decoder {
     private static final int CHUNK_SIZE = 65536;
     private static final Target[] TARGETS = {
-        new Target("launchd", 78351L, 149296L),
-        new Target("dyld", 99721L, 196064L),
-        new Target("SpringBoard", 1321931L, 2765344L)
+        new Target("launchd", 78351L, 149296L, 2),
+        new Target("dyld", 99721L, 196064L, 7),
+        new Target("SpringBoard", 1321931L, 2765344L, 2)
     };
 
     private DecmpfsType4Decoder() {}
@@ -30,10 +30,12 @@ public final class DecmpfsType4Decoder {
         final String name;
         final long forkSize;
         final long unpackedSize;
-        Target(String name, long forkSize, long unpackedSize) {
+        final long expectedFileType;
+        Target(String name, long forkSize, long unpackedSize, long expectedFileType) {
             this.name = name;
             this.forkSize = forkSize;
             this.unpackedSize = unpackedSize;
+            this.expectedFileType = expectedFileType;
         }
     }
 
@@ -73,7 +75,9 @@ public final class DecmpfsType4Decoder {
             }
             try {
                 byte[] decoded = decodeFork(fork, target, report);
-                String macho = inspectMachO(decoded);
+                report.append("Decoded header[64]: ").append(hexPrefix(decoded, 64)).append('\n');
+                report.append("Header interpretation: ").append(describeHeader(decoded)).append('\n');
+                String macho = inspectMachO(decoded, target);
                 if (macho == null) {
                     report.append("Mach-O: INVALID_OR_UNSUPPORTED_HEADER\n");
                     report.append("Status: DECODED_BUT_NOT_PUBLISHED\n\n");
@@ -211,15 +215,41 @@ public final class DecmpfsType4Decoder {
         }
     }
 
-    private static String inspectMachO(byte[] data) {
+    private static String describeHeader(byte[] data) {
+        if (data.length < 4) return "TRUNCATED";
+        long magic = u32le(data, 0);
+        if (magic == 0xFEEDFACEL || magic == 0xCEFAEDFEL) {
+            if (data.length < 28) return "32-bit Mach-O header truncated";
+            return String.format(Locale.US,
+                "Mach-O32 magic=0x%08X cputype=0x%08X subtype=0x%08X filetype=%d ncmds=%d sizeofcmds=%d",
+                magic, u32le(data, 4), u32le(data, 8), u32le(data, 12),
+                u32le(data, 16), u32le(data, 20));
+        }
+        if (magic == 0xBFBAFECA || magic == 0xBEBAFECA)
+            return "FAT/universal Mach-O signature detected";
+        return String.format(Locale.US, "Unknown magic=0x%08X", magic);
+    }
+
+    private static String inspectMachO(byte[] data, Target target) {
         if (data.length < 28) return null;
         long magic = u32le(data, 0);
         long cpu = u32le(data, 4);
         long subtype = u32le(data, 8);
         long filetype = u32le(data, 12);
         if (magic != 0xFEEDFACEL && magic != 0xCEFAEDFEL) return null;
-        if (cpu != 12L || filetype != 2L) return null;
-        return String.format(Locale.US, "32-bit ARM MH_EXECUTE, cpuSubtype=0x%08X", subtype);
+        if (cpu != 12L || filetype != target.expectedFileType) return null;
+        String type = filetype == 7L ? "MH_DYLINKER" : "MH_EXECUTE";
+        return String.format(Locale.US, "32-bit ARM %s, cpuSubtype=0x%08X", type, subtype);
+    }
+
+    private static String hexPrefix(byte[] data, int max) {
+        StringBuilder out = new StringBuilder();
+        int n = Math.min(data.length, max);
+        for (int i = 0; i < n; i++) {
+            if (i > 0) out.append(' ');
+            out.append(String.format(Locale.US, "%02X", data[i] & 255));
+        }
+        return out.toString();
     }
 
     private static byte[] readBounded(File file, int max) throws IOException {
