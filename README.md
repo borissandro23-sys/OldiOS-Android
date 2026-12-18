@@ -37,7 +37,7 @@ Implemented in the HFSX extraction path:
 - RootFS structure auditing for CNID uniqueness, root-folder identity, parent references, resolved Catalog paths, duplicate sibling names, and symbolic-link manifest coverage.
 
 The current extractor has known limits:
-- Resource forks are not extracted; the Attributes B-tree audit reports Resource Fork and `com.apple.decmpfs` metadata for the critical boot files when present.
+- Extended attributes and Finder metadata are not restored. The three critical Resource Fork payloads (`launchd`, `dyld`, `SpringBoard`) are now extracted separately and audited by byte length, SHA-256, header bytes, and extent coverage. `decmpfs` type-4 decompression is not implemented yet; the payload format is being inspected before choosing a decoder.
 - Extended attributes and Finder metadata are not restored.
 - Original owner/group IDs and POSIX permissions are not applied to extracted Android files.
 - HFS symbolic links are recorded and resolved virtually by the inspector; native filesystem symlinks are not created.
@@ -49,6 +49,18 @@ The RootFS extraction and audit work is experimental. A successful extraction me
 ### Compact HFSX extraction reports
 
 The extraction screen now returns a short summary by default: extracted file and folder counts, SHA-256 read-back result, bytes written, and the full-report filename. The detailed HFSX Catalog, Attributes B-tree, symlink, metadata, and hard-link audits are saved to `.oldios-full-extraction-report.txt` inside the extracted RootFS directory. Use **Copy full HFSX report** only when detailed diagnostics are needed. Re-running the full extraction is not required just to retrieve the report.
+
+### Stage 4.4.2 — critical Resource Fork extraction
+
+The HFSX extractor writes the Resource Forks for `launchd` (CNID 52564), `dyld` (CNID 51721), and `SpringBoard` (CNID 45110) to the app external media directory:
+
+```text
+Android/media/sys.borissandro23.oldios/ResourceForks/
+```
+
+The audit is saved under `Android/media/sys.borissandro23.oldios/Reports/oldios-resource-fork-report.txt`. It records the actual output path, byte length, SHA-256, first 32 bytes, resolved extents, and save verification. If Android does not provide a writable app media directory, the app falls back to its private files directory and reports that actual path. The RootFS itself remains in app-private storage.
+
+The extractor preserves raw Resource Fork bytes. It does not claim that these bytes are already executable Mach-O files. `decmpfs` type-4 payload decoding remains pending until the on-disk layout is confirmed from the extracted bytes. SpringBoard launch is not yet supported.
 
 ### Stage 4.4.1 — HFSX Attributes B-tree audit
 
@@ -82,7 +94,7 @@ Stages describe project milestones, not guaranteed compatibility. Each stage mus
 
 ### Versioning
 
-- Current development version: **0.4.18**.
+- Current development version: **0.4.19**.
 - All development builds before the stable release use the **0.x.y** version series and are marked **Pre-release**.
 - Stage 4 development continues with patch releases such as 0.4.12 and later.
 - **1.0.0** is reserved for the stable release after Stage 9 acceptance criteria and end-to-end tests are met.
