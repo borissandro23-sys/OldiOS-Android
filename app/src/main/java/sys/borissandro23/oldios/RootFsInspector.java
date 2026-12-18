@@ -102,7 +102,7 @@ public final class RootFsInspector {
         for (String p : requiredDirs) if (!new File(canonicalRoot, p).isDirectory()) missingDirs.add(p);
         File versionFile = resolveHfsPath(canonicalRoot,
             "System/Library/CoreServices/SystemVersion.plist", hfsLinks);
-        boolean hasVersion = versionFile != null && versionFile.isFile();
+        boolean hasVersion = versionFile != null && versionFile.isFile() && versionFile.length() > 0;
         String systemDetail = "Каталогов проверено: " + requiredDirs.length +
             "; отсутствуют: " + (missingDirs.isEmpty() ? "нет" : join(missingDirs)) +
             "; SystemVersion.plist: " + (hasVersion ? "найден" : "не найден");
@@ -132,7 +132,7 @@ public final class RootFsInspector {
         List<String> missingLibraries = new ArrayList<>();
         for (String[] lib : libraries) {
             File binary = frameworkBinary(canonicalRoot, lib[1], hfsLinks);
-            if (binary != null && binary.isFile()) foundLibraries.add(lib[0]);
+            if (binary != null && binary.isFile() && binary.length() > 0) foundLibraries.add(lib[0]);
             else missingLibraries.add(lib[0]);
         }
         String libraryDetail = "Найдены: " + (foundLibraries.isEmpty() ? "нет" : join(foundLibraries)) +
@@ -150,7 +150,7 @@ public final class RootFsInspector {
         List<String> missingBoot = new ArrayList<>();
         for (String[] item : boot) {
             File candidate = resolveHfsPath(canonicalRoot, item[1], hfsLinks);
-            if (candidate != null && candidate.isFile()) foundBoot.add(item[0]);
+            if (candidate != null && candidate.isFile() && candidate.length() > 0) foundBoot.add(item[0]);
             else missingBoot.add(item[0]);
         }
         String bootDetail = "Найдены: " + (foundBoot.isEmpty() ? "нет" : join(foundBoot)) +
@@ -467,8 +467,8 @@ public final class RootFsInspector {
             try { canonical = child.getCanonicalPath(); }
             catch (IOException e) { counts.unreadable++; continue; }
             if (!canonical.startsWith(root.getPath() + File.separator)) continue;
-            if (".oldios-symlinks.tsv".equals(child.getName()) && child.getParentFile().equals(root))
-                continue;
+            if (child.getParentFile().equals(root) && child.getName().startsWith(".oldios-") &&
+                child.getName().endsWith(".tsv")) continue;
             String relative = root.toURI().relativize(child.toURI()).getPath();
             if (child.isDirectory()) {
                 counts.directories++;

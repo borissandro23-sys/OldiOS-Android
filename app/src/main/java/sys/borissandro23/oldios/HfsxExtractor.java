@@ -548,6 +548,7 @@ public final class HfsxExtractor {
                 .append("Каталог результата: ").append(destination.getAbsolutePath()).append('\n')
                 .append("Проверка записи: все data fork записаны с ожидаемой длиной.");
             appendCatalogTargetAudit(report, catalog);
+            appendCriticalForkAudit(report, catalog, destination);
             appendSymlinkResolutionAudit(report, catalog, destination);
             appendCatalogMissingTargetInvestigation(report, catalog);
             appendCatalogTargetNameAudit(report, catalog);
@@ -1406,6 +1407,74 @@ public final class HfsxExtractor {
             "System/Library/PrivateFrameworks/GPUSupport.framework/PrivateHeaders", true);
         appendCatalogTarget(report, catalog,
             "System/Library/Filesystems/msdos.fs/Contents/Resources/newfs_msdos", false);
+    }
+
+    private static void appendCriticalForkAudit(StringBuilder report, Catalog catalog, File root) {
+        report.append("\\nHFSX CRITICAL DATA FORK / EXTENTS AUDIT\\n");
+        report.append("Размеры и extents берутся из исходных File records Catalog.\\n");
+        String[][] targets = {
+            {"launchd", "sbin/launchd"},
+            {"dyld", "usr/lib/dyld"},
+            {"SpringBoard", "System/Library/CoreServices/SpringBoard.app/SpringBoard"},
+            {"IOKit", "System/Library/Frameworks/IOKit.framework/Versions/A/IOKit"},
+            {"System", "System/Library/Frameworks/System.framework/Versions/B/System"},
+            {"libSystem.B.dylib", "usr/lib/libSystem.B.dylib"},
+            {"CoreFoundation", "System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation"},
+            {"UIKit", "System/Library/Frameworks/UIKit.framework/Versions/A/UIKit"},
+            {"QuartzCore", "System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore"}
+        };
+        int found = 0;
+        int nonzeroCatalog = 0;
+        int extractedMismatch = 0;
+        for (String[] target : targets) {
+            FileEntry match = null;
+            for (FileEntry file : catalog.files) {
+                if (target[1].equals(file.relativePath)) {
+                    match = file;
+                    break;
+                }
+            }
+            report.append("- ").append(target[0]).append(": ");
+            if (match == null) {
+                report.append("NOT_IN_CATALOG; path=").append(target[1]).append('\\n');
+                continue;
+            }
+            found++;
+            long logical = match.dataFork.logicalSize;
+            if (logical > 0) nonzeroCatalog++;
+            File extracted = new File(root, target[1].replace('/', File.separatorChar));
+            boolean exists = extracted.isFile();
+            long actual = exists ? extracted.length() : -1L;
+            boolean matches = exists && actual == logical;
+            if (!matches) extractedMismatch++;
+            report.append("CNID=").append(match.id)
+                .append("; parentCNID=").append(match.parentId)
+                .append("; mode=0x").append(String.format(Locale.US, "%04X", match.fileMode))
+                .append("; recordFlags=0x").append(String.format(Locale.US, "%04X", match.recordFlags))
+                .append("; Catalog logicalSize=").append(logical)
+                .append("; totalBlocks=").append(match.dataFork.totalBlocks)
+                .append("; inlineExtents=").append(formatExtents(match.dataFork.inlineExtents))
+                .append("; resolvedExtents=").append(formatExtents(match.resolvedExtents))
+                .append("; extracted=").append(exists ? actual + " bytes" : "MISSING")
+                .append("; sizeCheck=").append(matches ? "OK" : "MISMATCH")
+                .append('\\n');
+        }
+        report.append("Итого: найдено Catalog=").append(found).append("/").append(targets.length)
+            .append("; с ненулевым logicalSize=").append(nonzeroCatalog)
+            .append("; несоответствий извлечения=").append(extractedMismatch).append('/').append(targets.length)
+            .append('\\n');
+        report.append("Если logicalSize=0 в Catalog, нулевой файл задан исходной записью; ");
+        report.append("если logicalSize>0, но extracted=0 или MISSING, проблема возникла после чтения Catalog.\\n");
+    }
+
+    private static String formatExtents(List<Extent> extents) {
+        if (extents == null || extents.isEmpty()) return "[]";
+        StringBuilder out = new StringBuilder("[");
+        for (Extent extent : extents) {
+            if (out.length() > 1) out.append(',');
+            out.append(extent.startBlock).append('+').append(extent.blockCount);
+        }
+        return out.append(']').toString();
     }
 
     private static void appendCatalogTarget(StringBuilder report, Catalog catalog,
