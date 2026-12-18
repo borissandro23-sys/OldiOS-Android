@@ -17,6 +17,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.security.MessageDigest;
 import java.util.zip.InflaterInputStream;
 
 /**
@@ -139,6 +140,15 @@ public final class HfsxExtractor {
             long value = fileId * 31L + forkType;
             value = value * 31L + startBlock;
             return (int) (value ^ (value >>> 32));
+        }
+    }
+
+    private static final class IntegrityAudit {
+        final long files;
+        final long bytes;
+        IntegrityAudit(long files, long bytes) {
+            this.files = files;
+            this.bytes = bytes;
         }
     }
 
@@ -465,6 +475,7 @@ public final class HfsxExtractor {
             ProgressState progress = new ProgressState(listener, catalog.files.size(), totalDataBytes);
             progress.update();
             long emptyFiles = 0;
+            Map<String, String> sourceDigests = new HashMap<>();
             for (FileEntry file : catalog.files) {
                 File target = safeChild(staging, file.relativePath);
                 File targetParent = target.getParentFile();
@@ -482,8 +493,9 @@ public final class HfsxExtractor {
                     throw new IOException("Не удалось удалить временный файл: " + temporary.getName());
                 progress.currentPath = file.relativePath;
                 try {
-                    writeFork(reader, file.resolvedExtents, file.dataFork,
+                    String sourceSha256 = writeFork(reader, file.resolvedExtents, file.dataFork,
                         allocationBlockSize, totalAllocationBlocks, temporary, progress);
+                    sourceDigests.put(file.relativePath, sourceSha256);
                     if (!temporary.renameTo(target))
                         throw new IOException("Не удалось опубликовать файл: " + file.relativePath);
                 } catch (Exception e) {
@@ -496,6 +508,7 @@ public final class HfsxExtractor {
             }
 
             int symlinkCount = writeSymlinkManifest(staging, catalog.files);
+            IntegrityAudit integrity = writeIntegrityManifest(staging, catalog.files, sourceDigests);
             int hardLinkAuditCount = writeHardLinkAudit(staging, catalog);
 
             // Keep the previous extraction until the new tree is completely ready.
@@ -524,6 +537,9 @@ public final class HfsxExtractor {
                 .append("Файлов с Extents Overflow: ").append(filesWithOverflow).append('\n')
                 .append("Символических ссылок в Catalog: ").append(countSymlinks(catalog.files)).append('\n')
                 .append("Цели ссылок записаны в manifest: ").append(symlinkCount).append('\n')
+                .append("SHA-256 read-back: ").append(integrity.files).append(" / ")
+                .append(catalog.files.size()).append(" файлов; ").append(integrity.bytes)
+                .append(" байт проверено\n")
                 .append("Записано data fork: ").append(progress.writtenBytes).append(" байт\n")
                 .append("Неизвестных Catalog records: ").append(catalog.unknownRecords).append('\n')
                 .append("Записи Catalog обработаны: ").append(catalog.parsedRecords).append('\n')
@@ -1548,9 +1564,10 @@ public final class HfsxExtractor {
             throw new IOException(label + " extents покрывают не весь logicalSize.");
     }
 
-    private static void writeFork(VolumeReader reader, List<Extent> extents, Fork fork,
+    private static String writeFork(VolumeReader reader, List<Extent> extents, Fork fork,
             long blockSize, long volumeBlocks, File temporary, ProgressState progress)
             throws Exception {
+        MessageDigest sourceDigest = MessageDigest.getInstance("SHA-256");
         long remaining = fork.logicalSize;
         long totalVolumeBytes = checkedMultiply(volumeBlocks, blockSize, "Размер тома");
         byte[] buffer = new byte[IO_BUFFER_SIZE];
@@ -1566,6 +1583,7 @@ public final class HfsxExtractor {
                 while (inside < toRead) {
                     int amount = (int) Math.min((long) buffer.length, toRead - inside);
                     reader.read(physical + inside, buffer, 0, amount);
+                    sourceDigest.update(buffer, 0, amount);
                     output.write(buffer, 0, amount);
                     inside += amount;
                     remaining -= amount;
@@ -1581,6 +1599,52 @@ public final class HfsxExtractor {
         }
         if (temporary.length() != fork.logicalSize)
             throw new IOException("Размер записанного файла не совпал с data fork.");
+        return digestHex(sourceDigest.digest());
+    }
+
+    private static IntegrityAudit writeIntegrityManifest(File staging, List<FileEntry> files,
+            Map<String, String> sourceDigests) throws Exception {
+        File manifest = new File(staging, ".oldios-integrity.tsv");
+        long verifiedFiles = 0;
+        long verifiedBytes = 0;
+        byte[] buffer = new byte[IO_BUFFER_SIZE];
+        try (FileOutputStream output = new FileOutputStream(manifest)) {
+            output.write("path_b64\\tsize\\tsha256\\n".getBytes(StandardCharsets.US_ASCII));
+            for (FileEntry entry : files) {
+                File extracted = safeChild(staging, entry.relativePath);
+                if (!extracted.isFile() || extracted.length() != entry.dataFork.logicalSize)
+                    throw new IOException("Read-back integrity: размер файла не совпал: " + entry.relativePath);
+                String expected = sourceDigests.get(entry.relativePath);
+                if (expected == null)
+                    throw new IOException("Read-back integrity: отсутствует исходный SHA-256: " + entry.relativePath);
+                MessageDigest actualDigest = MessageDigest.getInstance("SHA-256");
+                try (java.io.FileInputStream input = new java.io.FileInputStream(extracted)) {
+                    int count;
+                    while ((count = input.read(buffer)) != -1) actualDigest.update(buffer, 0, count);
+                }
+                String actual = digestHex(actualDigest.digest());
+                if (!expected.equals(actual))
+                    throw new IOException("Read-back integrity: SHA-256 не совпал: " + entry.relativePath);
+                String path64 = android.util.Base64.encodeToString(
+                    entry.relativePath.getBytes(StandardCharsets.UTF_8), android.util.Base64.NO_WRAP);
+                String line = path64 + "\\t" + entry.dataFork.logicalSize + "\\t" + actual + "\\n";
+                output.write(line.getBytes(StandardCharsets.US_ASCII));
+                verifiedFiles++;
+                verifiedBytes = checkedAdd(verifiedBytes, entry.dataFork.logicalSize,
+                    "Счётчик проверенных байтов");
+            }
+            output.flush();
+            output.getFD().sync();
+        }
+        if (verifiedFiles != files.size())
+            throw new IOException("Read-back integrity: проверены не все файлы.");
+        return new IntegrityAudit(verifiedFiles, verifiedBytes);
+    }
+
+    private static String digestHex(byte[] digest) {
+        StringBuilder out = new StringBuilder(digest.length * 2);
+        for (byte value : digest) out.append(String.format(Locale.US, "%02x", value & 255));
+        return out.toString();
     }
 
     private static long validateAndCountExtents(List<Extent> extents,
