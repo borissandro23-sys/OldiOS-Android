@@ -11,7 +11,7 @@ The app currently provides:
 - ZIP extraction into app-private storage with path-traversal and extraction-size checks.
 - Legacy VFDecrypt v1 root-filesystem DMG decryption for iPhone4,1 / iOS 6.1.3 / build 10B329.
 - UDIF/BLKX inspection and read-only HFSX/HFS+ Catalog and data-fork extraction.
-- RootFS inspection, focused ARM Mach-O audits for launchd, dyld, SpringBoard and core system libraries, symbolic-link manifest checks, and diagnostic report copying.
+- RootFS inspection, focused ARM Mach-O audits for launchd, dyld, SpringBoard and core system libraries, legacy iOS 6 dyld shared-cache image-table validation, symbolic-link classification against cached image paths, and diagnostic report copying.
 - A best-effort GitHub Releases update check.
 
 The app does not flash or modify a physical iPhone. Firmware processing takes place in the app's private storage.
@@ -49,6 +49,10 @@ The RootFS extraction and audit work is experimental. A successful extraction me
 
 The Android RootFS inspector checks the extracted `launchd`, `dyld`, `SpringBoard`, `IOKit`, `System`, `libSystem.B.dylib`, `CoreFoundation`, `UIKit`, and `QuartzCore` binaries. For each target it reports whether the path resolves, file size, Mach-O magic, CPU architecture, file type, and `LC_ENCRYPTION_INFO` / `cryptid` when present. FAT/FAT64 files are inspected through a supported ARM slice (ARMv7 preferred, ARMv6 and ARMv7s as fallbacks).
 
+The inspector also checks the legacy iOS 6 cache at `System/Library/Caches/com.apple.dyld/dyld_shared_cache_armv7`. It validates the `dyld_v1` ARMv7 magic, mapping table bounds, image table bounds, and each image path offset. It reports cache size, mapping/image counts, and SHA-256. A missing filesystem path is classified as `IN_SHARED_CACHE` only when its exact image path appears in the parsed cache image table. Directory and utility targets remain ordinary filesystem checks.
+
+This cache audit inventories image paths; it does not extract cached Mach-O images or validate their load commands. A cache entry therefore confirms that an image is listed in the shared cache, not that it has been extracted or can execute in the Android environment.
+
 This is a read-only file-format audit. A valid Mach-O header does not prove that the binary's dependencies resolve, that all required resources were extracted, or that the binary can execute in the Android environment. Stage 4.5 dependency resolution remains a separate check.
 
 ## Project roadmap: 9 stages
@@ -69,9 +73,9 @@ Stages describe project milestones, not guaranteed compatibility. Each stage mus
 
 ### Versioning
 
-- Current development version: **0.4.11**.
+- Current development version: **0.4.12**.
 - All development builds before the stable release use the **0.x.y** version series and are marked **Pre-release**.
-- Stage 4 development continues with patch releases such as 0.4.11 and later.
+- Stage 4 development continues with patch releases such as 0.4.12 and later.
 - **1.0.0** is reserved for the stable release after Stage 9 acceptance criteria and end-to-end tests are met.
 
 ## Build the Android APK

@@ -11,6 +11,9 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Set;
+import java.security.MessageDigest;
 
 /** Read-only structural and Mach-O inventory for an extracted iOS RootFS. */
 public final class RootFsInspector {
@@ -66,7 +69,21 @@ public final class RootFsInspector {
     private static final class LinkAudit {
         int relevant;
         int resolved;
+        int inSharedCache;
+        final List<String> cached = new ArrayList<>();
         final List<String> broken = new ArrayList<>();
+    }
+
+    private static final class SharedCacheAudit {
+        File file;
+        String status = "MISSING";
+        String magic = "";
+        String sha256 = "";
+        String error = "";
+        long size;
+        long mappingCount;
+        long imageCount;
+        final Set<String> imagePaths = new HashSet<>();
     }
 
     private static final class Counts {
@@ -91,7 +108,8 @@ public final class RootFsInspector {
         Counts counts = new Counts();
         Map<String, String> hfsLinks = readHfsLinks(canonicalRoot, counts);
         scan(canonicalRoot, canonicalRoot, canonicalRoot, counts);
-        LinkAudit linkAudit = auditHfsLinks(canonicalRoot, hfsLinks);
+        SharedCacheAudit sharedCache = inspectDyldSharedCache(canonicalRoot);
+        LinkAudit linkAudit = auditHfsLinks(canonicalRoot, hfsLinks, sharedCache);
 
         List<Check> checks = new ArrayList<>();
         String[] requiredDirs = {
@@ -129,16 +147,23 @@ public final class RootFsInspector {
             {"IOKit", "System/Library/Frameworks/IOKit.framework/IOKit"}
         };
         List<String> foundLibraries = new ArrayList<>();
+        List<String> cachedLibraries = new ArrayList<>();
         List<String> missingLibraries = new ArrayList<>();
         for (String[] lib : libraries) {
             File binary = frameworkBinary(canonicalRoot, lib[1], hfsLinks);
-            if (binary != null && binary.isFile() && binary.length() > 0) foundLibraries.add(lib[0]);
-            else missingLibraries.add(lib[0]);
+            if (binary != null && binary.isFile() && binary.length() > 0) {
+                foundLibraries.add(lib[0]);
+            } else if (isFrameworkImageInCache(lib[1], sharedCache)) {
+                cachedLibraries.add(lib[0]);
+            } else {
+                missingLibraries.add(lib[0]);
+            }
         }
-        String libraryDetail = "Найдены: " + (foundLibraries.isEmpty() ? "нет" : join(foundLibraries)) +
+        String libraryDetail = "На диске: " + (foundLibraries.isEmpty() ? "нет" : join(foundLibraries)) +
+            "; в dyld shared cache: " + (cachedLibraries.isEmpty() ? "нет" : join(cachedLibraries)) +
             "; отсутствуют: " + (missingLibraries.isEmpty() ? "нет" : join(missingLibraries));
         String libraryStatus = missingLibraries.isEmpty() ? "OK" :
-            (foundLibraries.isEmpty() ? "FAIL" : "WARNING");
+            (foundLibraries.isEmpty() && cachedLibraries.isEmpty() ? "FAIL" : "WARNING");
         checks.add(new Check("Dynamic libraries", libraryStatus, libraryDetail));
 
         String[][] boot = {
@@ -173,7 +198,7 @@ public final class RootFsInspector {
         List<ExecutableAudit> executableAudits = new ArrayList<>();
         int validExecutables = 0;
         for (String[] target : executableTargets) {
-            ExecutableAudit audit = auditExecutable(canonicalRoot, target[0], target[1], hfsLinks);
+            ExecutableAudit audit = auditExecutable(canonicalRoot, target[0], target[1], hfsLinks, sharedCache);
             executableAudits.add(audit);
             if ("MACH-O".equals(audit.result)) validExecutables++;
         }
@@ -189,13 +214,28 @@ public final class RootFsInspector {
         report.append("Файлов: ").append(counts.files).append("; папок: ").append(counts.directories).append("\n");
         report.append("Mach-O: ").append(counts.machO).append("; ARM: ").append(counts.arm).append("\n");
         report.append("HFS symbolic links in manifest: ").append(counts.symlinks).append("\\n\\n");
+        report.append("DYLD SHARED CACHE AUDIT").append('\n');
+        report.append("Путь: ").append(sharedCache.file == null ? "System/Library/Caches/com.apple.dyld/dyld_shared_cache_armv7" :
+            root.toURI().relativize(sharedCache.file.toURI()).getPath()).append('\n');
+        report.append("Статус: ").append(sharedCache.status).append("; размер: ")
+            .append(sharedCache.size).append(" bytes; magic: ")
+            .append(sharedCache.magic.isEmpty() ? "нет" : sharedCache.magic).append('\n');
+        if (sharedCache.status.equals("OK")) {
+            report.append("Mappings: ").append(sharedCache.mappingCount)
+                .append("; images: ").append(sharedCache.imageCount)
+                .append("; путей загружено: ").append(sharedCache.imagePaths.size()).append('\n');
+            report.append("SHA-256: ").append(sharedCache.sha256).append('\n');
+        }
+        if (!sharedCache.error.isEmpty()) report.append("Ошибка: ").append(sharedCache.error).append('\n');
         report.append("HFS SYMBOLIC LINK AUDIT").append('\n');
         report.append("Всего в manifest: ").append(counts.symlinks)
             .append("; системных проверено: ").append(linkAudit.relevant)
-            .append("; найдено: ").append(linkAudit.resolved)
-            .append("; не найдено: ").append(linkAudit.broken.size()).append('\n');
-        if (linkAudit.broken.isEmpty()) report.append("Битых системных ссылок нет.").append('\n');
-        else for (String item : linkAudit.broken) report.append("- ").append(item).append('\n');
+            .append("; на диске: ").append(linkAudit.resolved)
+            .append("; в shared cache: ").append(linkAudit.inSharedCache)
+            .append("; отсутствуют: ").append(linkAudit.broken.size()).append('\n');
+        for (String item : linkAudit.cached) report.append("- IN_SHARED_CACHE: ").append(item).append('\n');
+        if (linkAudit.broken.isEmpty()) report.append("Неразрешённых системных ссылок нет.").append('\n');
+        else for (String item : linkAudit.broken) report.append("- MISSING: ").append(item).append('\n');
         report.append("EXECUTABLE AUDIT\\n");
         for (ExecutableAudit a : executableAudits) {
             report.append("- ").append(a.name).append(": ").append(a.result).append("\\n");
@@ -230,13 +270,19 @@ public final class RootFsInspector {
     }
 
     private static ExecutableAudit auditExecutable(File root, String name, String relative,
-                                                       Map<String, String> links) {
+                                                       Map<String, String> links, SharedCacheAudit cache) {
         ExecutableAudit a = new ExecutableAudit();
         a.name = name;
         a.requestedPath = relative;
         File file = resolveHfsPath(root, relative, links);
         if (file == null || !file.isFile()) {
-            a.result = "MISSING";
+            String cachePath = "/" + relative;
+            if (cache.imagePaths.contains(cachePath) || isFrameworkImageInCache(relative, cache)) {
+                a.result = "IN_SHARED_CACHE";
+                a.resolvedPath = cachePath;
+            } else {
+                a.result = "MISSING";
+            }
             return a;
         }
         try {
@@ -348,8 +394,97 @@ public final class RootFsInspector {
         return links;
     }
 
+    /** Parse the legacy iOS 6 dyld cache header and its dyld_cache_image_info table. */
+    private static SharedCacheAudit inspectDyldSharedCache(File root) {
+        SharedCacheAudit audit = new SharedCacheAudit();
+        File cache = new File(root, "System/Library/Caches/com.apple.dyld/dyld_shared_cache_armv7");
+        audit.file = cache;
+        if (!cache.isFile()) return audit;
+        audit.size = cache.length();
+        try (RandomAccessFile in = new RandomAccessFile(cache, "r")) {
+            if (in.length() < 112) throw new IOException("Файл короче legacy dyld_cache_header (112 bytes).");
+            audit.magic = readAsciiAt(in, 0, 16);
+            if (!audit.magic.startsWith("dyld_v1") || !audit.magic.contains("armv7"))
+                throw new IOException("Ожидался dyld_v1 armv7, получено: " + audit.magic);
+
+            // iOS 6 legacy header: mappingOffset/count at 16/20, imagesOffset/count at 24/28.
+            long mappingOffset = readUIntAt(in, 16, true);
+            audit.mappingCount = readUIntAt(in, 20, true);
+            long imagesOffset = readUIntAt(in, 24, true);
+            audit.imageCount = readUIntAt(in, 28, true);
+            if (audit.mappingCount == 0 || audit.mappingCount > 64 ||
+                mappingOffset > in.length() || audit.mappingCount * 32L > in.length() - mappingOffset)
+                throw new IOException("Некорректная таблица mappings.");
+            if (audit.imageCount == 0 || audit.imageCount > 10000 ||
+                imagesOffset > in.length() || audit.imageCount * 32L > in.length() - imagesOffset)
+                throw new IOException("Некорректная таблица images.");
+
+            for (long i = 0; i < audit.imageCount; i++) {
+                long entry = imagesOffset + i * 32L;
+                long pathOffset = readUIntAt(in, entry + 24, true);
+                if (pathOffset <= 0 || pathOffset >= in.length())
+                    throw new IOException("Image #" + i + " содержит pathFileOffset вне файла.");
+                String imagePath = readCStringAt(in, pathOffset, 4096);
+                if (imagePath.isEmpty() || imagePath.charAt(0) != '/')
+                    throw new IOException("Image #" + i + " содержит некорректный абсолютный путь.");
+                audit.imagePaths.add(imagePath);
+            }
+            audit.sha256 = sha256(cache);
+            audit.status = "OK";
+        } catch (Exception e) {
+            audit.status = "WARNING";
+            audit.error = e.getClass().getSimpleName() + ": " + e.getMessage();
+        }
+        return audit;
+    }
+
+    private static boolean isFrameworkImageInCache(String relative, SharedCacheAudit cache) {
+        if (cache == null || !"OK".equals(cache.status)) return false;
+        String direct = "/" + relative;
+        if (cache.imagePaths.contains(direct)) return true;
+        int slash = relative.lastIndexOf('/');
+        if (slash < 0) return false;
+        String framework = relative.substring(0, slash);
+        String name = relative.substring(slash + 1);
+        return cache.imagePaths.contains("/" + framework + "/Versions/A/" + name) ||
+            cache.imagePaths.contains("/" + framework + "/Versions/B/" + name) ||
+            cache.imagePaths.contains("/" + framework + "/Versions/Current/" + name);
+    }
+
+    private static String readAsciiAt(RandomAccessFile in, long offset, int length) throws IOException {
+        byte[] bytes = new byte[length];
+        in.seek(offset);
+        in.readFully(bytes);
+        int end = 0;
+        while (end < bytes.length && bytes[end] != 0) end++;
+        return new String(bytes, 0, end, java.nio.charset.StandardCharsets.US_ASCII).trim();
+    }
+
+    private static String readCStringAt(RandomAccessFile in, long offset, int limit) throws IOException {
+        StringBuilder value = new StringBuilder();
+        in.seek(offset);
+        for (int i = 0; i < limit && in.getFilePointer() < in.length(); i++) {
+            int b = in.read();
+            if (b < 0 || b == 0) break;
+            value.append((char)b);
+        }
+        return value.toString();
+    }
+
+    private static String sha256(File file) throws Exception {
+        MessageDigest digest = MessageDigest.getInstance("SHA-256");
+        byte[] buffer = new byte[64 * 1024];
+        try (java.io.FileInputStream input = new java.io.FileInputStream(file)) {
+            int count;
+            while ((count = input.read(buffer)) != -1) digest.update(buffer, 0, count);
+        }
+        StringBuilder out = new StringBuilder(64);
+        for (byte b : digest.digest()) out.append(String.format(Locale.US, "%02x", b & 255));
+        return out.toString();
+    }
+
     /** Audit the same system-link families selected by DMG_Symlink_Finder. */
-    private static LinkAudit auditHfsLinks(File root, Map<String, String> links) {
+    private static LinkAudit auditHfsLinks(File root, Map<String, String> links, SharedCacheAudit cache) {
         LinkAudit audit = new LinkAudit();
         for (Map.Entry<String, String> entry : links.entrySet()) {
             String linkPath = entry.getKey();
@@ -361,6 +496,9 @@ public final class RootFsInspector {
             audit.relevant++;
             if (resolved != null && resolved.exists()) {
                 audit.resolved++;
+            } else if (resolvedPath != null && cache.imagePaths.contains("/" + resolvedPath)) {
+                audit.inSharedCache++;
+                audit.cached.add(linkPath + " -> " + target + " [cache image: /" + resolvedPath + "]");
             } else {
                 String reason = resolved == null ? "cycle-or-outside-root" :
                     "missing-target";
@@ -369,6 +507,7 @@ public final class RootFsInspector {
                     "; reason: " + reason + "]");
             }
         }
+        java.util.Collections.sort(audit.cached);
         java.util.Collections.sort(audit.broken);
         return audit;
     }
