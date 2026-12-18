@@ -240,6 +240,8 @@ public class MainActivity extends Activity {
             button(actions, "Скопировать отчёт извлечения", v -> copyHfsxExtractionReport());
             button(actions, "Скопировать полный отчёт HFSX", v -> copyFullHfsxExtractionReport());
             button(actions, "Проверить извлечённый RootFS", v -> runRootFsInspection());
+            button(actions, "Проверить и распаковать decmpfs Type 4", v -> runDecmpfsType4Audit());
+            button(actions, "Скопировать отчёт decmpfs", v -> copyDecmpfsType4Report());
             rootFsRows = new LinearLayout(this);
             rootFsRows.setOrientation(LinearLayout.VERTICAL);
             actions.addView(rootFsRows);
@@ -1039,6 +1041,45 @@ public class MainActivity extends Activity {
         } catch (Exception e) {
             setStatus("Не удалось прочитать полный отчёт HFSX: " + e.getMessage());
         }
+    }
+
+    private volatile String lastDecmpfsType4Report = "";
+
+    private void runDecmpfsType4Audit() {
+        File forks = getResourceForkOutputDirectory();
+        if (!new File(forks, "launchd.resource").isFile() ||
+            !new File(forks, "dyld.resource").isFile() ||
+            !new File(forks, "SpringBoard.resource").isFile()) {
+            setStatus("Не найдены все три Resource Fork. Сначала выполни извлечение HFSX.");
+            return;
+        }
+        setStatus("Проверяю таблицы блоков и распаковываю decmpfs Type 4…");
+        worker.execute(() -> {
+            try {
+                File mediaRoot = forks.getParentFile();
+                File recovered = new File(mediaRoot, "Recovered");
+                File reports = new File(mediaRoot, "Reports");
+                lastDecmpfsType4Report = DecmpfsType4Decoder.inspectAndDecode(
+                    forks, recovered, reports);
+                setStatus(lastDecmpfsType4Report);
+            } catch (Exception e) {
+                lastDecmpfsType4Report = "ОШИБКА DECMPFS TYPE 4\\n" + e.getMessage();
+                setStatus(lastDecmpfsType4Report);
+            }
+        });
+    }
+
+    private void copyDecmpfsType4Report() {
+        if (lastDecmpfsType4Report == null || lastDecmpfsType4Report.isEmpty()) {
+            setStatus("Отчёт decmpfs ещё не создан.");
+            return;
+        }
+        android.content.ClipboardManager clipboard =
+            (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+        clipboard.setPrimaryClip(android.content.ClipData.newPlainText(
+            "OldiOS-Android decmpfs Type 4", lastDecmpfsType4Report));
+        android.widget.Toast.makeText(this, "Отчёт decmpfs скопирован",
+            android.widget.Toast.LENGTH_SHORT).show();
     }
 
     private void runRootFsInspection() {
