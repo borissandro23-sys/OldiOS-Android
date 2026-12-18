@@ -217,7 +217,7 @@ public final class DecmpfsType4Decoder {
 
     private static String describeHeader(byte[] data) {
         if (data.length < 4) return "TRUNCATED";
-        long magic = u32le(data, 0);
+        long magic = Integer.toUnsignedLong(u32le(data, 0));
         if (magic == 0xFEEDFACEL || magic == 0xCEFAEDFEL) {
             if (data.length < 28) return "32-bit Mach-O header truncated";
             return String.format(Locale.US,
@@ -232,7 +232,7 @@ public final class DecmpfsType4Decoder {
 
     private static String inspectMachO(byte[] data, Target target) {
         if (data.length < 28) return null;
-        long magic = u32le(data, 0);
+        long magic = Integer.toUnsignedLong(u32le(data, 0));
         long cpu = u32le(data, 4);
         long subtype = u32le(data, 8);
         long filetype = u32le(data, 12);
