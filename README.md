@@ -11,7 +11,7 @@ The app currently provides:
 - ZIP extraction into app-private storage with path-traversal and extraction-size checks.
 - Legacy VFDecrypt v1 root-filesystem DMG decryption for iPhone4,1 / iOS 6.1.3 / build 10B329.
 - UDIF/BLKX inspection and read-only HFSX/HFS+ Catalog and data-fork extraction.
-- RootFS inspection, focused ARM Mach-O audits for launchd, dyld, SpringBoard and core system libraries, legacy iOS 6 dyld shared-cache image-table validation, symbolic-link classification against cached image paths, and diagnostic report copying.
+- RootFS inspection, focused ARM Mach-O audits for launchd, dyld, SpringBoard and core system libraries, legacy iOS 6 dyld shared-cache image-table validation, symbolic-link classification against cached image paths, HFSX Catalog-to-extracted critical Data Fork/extent comparison with SHA-256, and diagnostic report copying.
 - A best-effort GitHub Releases update check.
 
 The app does not flash or modify a physical iPhone. Firmware processing takes place in the app's private storage.
@@ -27,6 +27,7 @@ Implemented in the HFSX extraction path:
 - Catalog folder/file records and data-fork extent resolution.
 - Data-fork extraction with size and path-boundary checks.
 - Per-file SHA-256 verification: hash source bytes during extraction, read each staged file back, compare hashes, and write `.oldios-integrity.tsv`.
+- Critical-file Catalog sidecar `.oldios-critical-forks.tsv` with CNID, parent CNID, logical size, total blocks, inline/resolved extents; RootFS Inspector compares these values with extracted file sizes and SHA-256.
 - HFS symbolic-link target collection in a sidecar manifest.
 - Catalog audits for selected symbolic-link targets, basename matches elsewhere in the Catalog, component-by-component tracing of missing target paths by parent CNID, and raw Catalog record samples.
 - HFS+ hard-link diagnostics that inspect the root metadata directory, its direct child records, `iNode[reference]` entries, and Finder `hlnk` / `hfs+` signatures.

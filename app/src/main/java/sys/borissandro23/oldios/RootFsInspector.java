@@ -236,6 +236,7 @@ public final class RootFsInspector {
         for (String item : linkAudit.cached) report.append("- IN_SHARED_CACHE: ").append(item).append('\n');
         if (linkAudit.broken.isEmpty()) report.append("Неразрешённых системных ссылок нет.").append('\n');
         else for (String item : linkAudit.broken) report.append("- MISSING: ").append(item).append('\n');
+        appendCriticalForkManifestAudit(report, canonicalRoot);
         report.append("EXECUTABLE AUDIT\\n");
         for (ExecutableAudit a : executableAudits) {
             report.append("- ").append(a.name).append(": ").append(a.result).append("\\n");
@@ -267,6 +268,89 @@ public final class RootFsInspector {
         report.append("права доступа не восстанавливаются. HFS-ссылки разрешаются виртуально по manifest, реальные ссылки Android не создаются. Наличие файла не доказывает, ");
         report.append("что он является исполняемым или что его зависимости совместимы с Android.");
         return new Result(checks, report.toString());
+    }
+
+    private static void appendCriticalForkManifestAudit(StringBuilder report, File root) {
+        report.append("HFSX CRITICAL DATA FORK / EXTENTS AUDIT\\n");
+        File manifest = new File(root, ".oldios-critical-forks.tsv");
+        if (!manifest.isFile()) {
+            report.append("Manifest: отсутствует; повторите извлечение на версии с поддержкой аудита.\\n");
+            return;
+        }
+        Map<String, String[]> records = new HashMap<>();
+        try (BufferedReader reader = new BufferedReader(new InputStreamReader(
+                new FileInputStream(manifest), java.nio.charset.StandardCharsets.US_ASCII))) {
+            String line;
+            boolean header = true;
+            while ((line = reader.readLine()) != null) {
+                if (header) { header = false; continue; }
+                String[] fields = line.split("\\t", -1);
+                if (fields.length != 7) continue;
+                try {
+                    String path = new String(android.util.Base64.decode(fields[0],
+                        android.util.Base64.DEFAULT), java.nio.charset.StandardCharsets.UTF_8);
+                    if (!path.isEmpty() && !path.startsWith("/") && !path.contains("../"))
+                        records.put(path, fields);
+                } catch (IllegalArgumentException ignored) { }
+            }
+        } catch (IOException e) {
+            report.append("Manifest read error: ").append(e.getClass().getSimpleName())
+                .append(": ").append(e.getMessage()).append('\\n');
+            return;
+        }
+        String[] names = {"launchd", "dyld", "SpringBoard", "IOKit", "System",
+            "libSystem.B.dylib", "CoreFoundation", "UIKit", "QuartzCore"};
+        String[] targets = {
+            "sbin/launchd", "usr/lib/dyld",
+            "System/Library/CoreServices/SpringBoard.app/SpringBoard",
+            "System/Library/Frameworks/IOKit.framework/Versions/A/IOKit",
+            "System/Library/Frameworks/System.framework/Versions/B/System",
+            "usr/lib/libSystem.B.dylib",
+            "System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation",
+            "System/Library/Frameworks/UIKit.framework/Versions/A/UIKit",
+            "System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore"
+        };
+        int catalogFound = 0, catalogZero = 0, sizeOk = 0, mismatch = 0;
+        for (int i = 0; i < targets.length; i++) {
+            String[] fields = records.get(targets[i]);
+            report.append("- ").append(names[i]).append(": ");
+            if (fields == null) {
+                report.append("NOT_IN_CATALOG; path=").append(targets[i]).append('\\n');
+                continue;
+            }
+            catalogFound++;
+            long logical = parseLong(fields[3], -1L);
+            File extracted = new File(root, targets[i].replace('/', File.separatorChar));
+            boolean exists = extracted.isFile();
+            long actual = exists ? extracted.length() : -1L;
+            String status = !exists || logical < 0 || actual != logical ? "EXTRACTION_MISMATCH" :
+                (logical == 0 ? "CATALOG_ZERO" : "SIZE_OK");
+            if ("CATALOG_ZERO".equals(status)) catalogZero++;
+            else if ("SIZE_OK".equals(status)) sizeOk++;
+            else mismatch++;
+            report.append(status).append("; CNID=").append(fields[1])
+                .append("; parentCNID=").append(fields[2])
+                .append("; Catalog logicalSize=").append(logical)
+                .append("; totalBlocks=").append(fields[4])
+                .append("; inlineExtents=").append(fields[5])
+                .append("; resolvedExtents=").append(fields[6])
+                .append("; extracted=").append(exists ? actual + " bytes" : "MISSING");
+            if (exists && actual > 0) {
+                try { report.append("; SHA-256=").append(sha256(extracted)); }
+                catch (Exception e) { report.append("; SHA-256=ERROR"); }
+            }
+            report.append('\\n');
+        }
+        report.append("Итого: Catalog=").append(catalogFound).append('/').append(targets.length)
+            .append("; Catalog zero=").append(catalogZero).append("; size OK=").append(sizeOk)
+            .append("; extraction mismatch=").append(mismatch).append('\\n');
+        report.append("CATALOG_ZERO: исходный logicalSize равен нулю; EXTRACTION_MISMATCH: ")
+            .append("размер извлечённого файла не совпадает с Catalog.\\n");
+    }
+
+    private static long parseLong(String value, long fallback) {
+        try { return Long.parseLong(value); }
+        catch (NumberFormatException e) { return fallback; }
     }
 
     private static ExecutableAudit auditExecutable(File root, String name, String relative,

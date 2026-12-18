@@ -510,6 +510,7 @@ public final class HfsxExtractor {
             int symlinkCount = writeSymlinkManifest(staging, catalog.files);
             IntegrityAudit integrity = writeIntegrityManifest(staging, catalog.files, sourceDigests);
             int hardLinkAuditCount = writeHardLinkAudit(staging, catalog);
+            writeCriticalForkManifest(staging, catalog);
 
             // Keep the previous extraction until the new tree is completely ready.
             if (backup.exists() && !deleteRecursively(backup))
@@ -1407,6 +1408,39 @@ public final class HfsxExtractor {
             "System/Library/PrivateFrameworks/GPUSupport.framework/PrivateHeaders", true);
         appendCatalogTarget(report, catalog,
             "System/Library/Filesystems/msdos.fs/Contents/Resources/newfs_msdos", false);
+    }
+
+    private static void writeCriticalForkManifest(File staging, Catalog catalog) throws IOException {
+        File manifest = new File(staging, ".oldios-critical-forks.tsv");
+        String[] targets = {
+            "sbin/launchd", "usr/lib/dyld",
+            "System/Library/CoreServices/SpringBoard.app/SpringBoard",
+            "System/Library/Frameworks/IOKit.framework/Versions/A/IOKit",
+            "System/Library/Frameworks/System.framework/Versions/B/System",
+            "usr/lib/libSystem.B.dylib",
+            "System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation",
+            "System/Library/Frameworks/UIKit.framework/Versions/A/UIKit",
+            "System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore"
+        };
+        try (FileOutputStream output = new FileOutputStream(manifest)) {
+            output.write("path_b64\\tcnid\\tparent_cnid\\tlogical_size\\ttotal_blocks\\tinline_extents\\tresolved_extents\\n"
+                .getBytes(StandardCharsets.US_ASCII));
+            for (String target : targets) {
+                for (FileEntry file : catalog.files) {
+                    if (!target.equals(file.relativePath)) continue;
+                    String path64 = android.util.Base64.encodeToString(
+                        file.relativePath.getBytes(StandardCharsets.UTF_8), android.util.Base64.NO_WRAP);
+                    String line = path64 + "\\t" + file.id + "\\t" + file.parentId + "\\t" +
+                        file.dataFork.logicalSize + "\\t" + file.dataFork.totalBlocks + "\\t" +
+                        formatExtents(file.dataFork.inlineExtents) + "\\t" +
+                        formatExtents(file.resolvedExtents) + "\\n";
+                    output.write(line.getBytes(StandardCharsets.US_ASCII));
+                    break;
+                }
+            }
+            output.flush();
+            output.getFD().sync();
+        }
     }
 
     private static void appendCriticalForkAudit(StringBuilder report, Catalog catalog, File root) {
