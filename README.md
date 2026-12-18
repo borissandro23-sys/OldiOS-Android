@@ -49,7 +49,7 @@ The RootFS extraction and audit work is experimental. A successful extraction me
 
 The Android RootFS inspector checks the extracted `launchd`, `dyld`, `SpringBoard`, `IOKit`, `System`, `libSystem.B.dylib`, `CoreFoundation`, `UIKit`, and `QuartzCore` binaries. For each target it reports whether the path resolves, file size, Mach-O magic, CPU architecture, file type, and `LC_ENCRYPTION_INFO` / `cryptid` when present. FAT/FAT64 files are inspected through a supported ARM slice (ARMv7 preferred, ARMv6 and ARMv7s as fallbacks).
 
-The inspector also checks the legacy iOS 6 cache at `System/Library/Caches/com.apple.dyld/dyld_shared_cache_armv7`. It validates the `dyld_v1` ARMv7 magic, mapping table bounds, image table bounds, and each image path offset. It reports cache size, mapping/image counts, and SHA-256. A missing filesystem path is classified as `IN_SHARED_CACHE` only when its exact image path appears in the parsed cache image table. Directory and utility targets remain ordinary filesystem checks.
+The inspector also checks the legacy iOS 6 cache at `System/Library/Caches/com.apple.dyld/dyld_shared_cache_armv7`. It validates the `dyld_v1` ARMv7 magic, mapping table bounds, image table bounds, and each image path offset. It reports cache size, mapping/image counts, and SHA-256. Framework lookup accepts both the public framework symlink path and its `Versions/A`, `Versions/B`, or `Versions/Current` binary path; it avoids appending a second `Versions/A` segment when the requested path is already versioned. A missing filesystem path is classified as `IN_SHARED_CACHE` only when its matching image path appears in the parsed cache image table. Directory and utility targets remain ordinary filesystem checks.
 
 This cache audit inventories image paths; it does not extract cached Mach-O images or validate their load commands. A cache entry therefore confirms that an image is listed in the shared cache, not that it has been extracted or can execute in the Android environment.
 
@@ -73,7 +73,7 @@ Stages describe project milestones, not guaranteed compatibility. Each stage mus
 
 ### Versioning
 
-- Current development version: **0.4.12**.
+- Current development version: **0.4.13**.
 - All development builds before the stable release use the **0.x.y** version series and are marked **Pre-release**.
 - Stage 4 development continues with patch releases such as 0.4.12 and later.
 - **1.0.0** is reserved for the stable release after Stage 9 acceptance criteria and end-to-end tests are met.

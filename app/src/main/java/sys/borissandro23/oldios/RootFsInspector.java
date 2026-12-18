@@ -440,15 +440,19 @@ public final class RootFsInspector {
 
     private static boolean isFrameworkImageInCache(String relative, SharedCacheAudit cache) {
         if (cache == null || !"OK".equals(cache.status)) return false;
-        String direct = "/" + relative;
-        if (cache.imagePaths.contains(direct)) return true;
-        int slash = relative.lastIndexOf('/');
-        if (slash < 0) return false;
-        String framework = relative.substring(0, slash);
-        String name = relative.substring(slash + 1);
-        return cache.imagePaths.contains("/" + framework + "/Versions/A/" + name) ||
-            cache.imagePaths.contains("/" + framework + "/Versions/B/" + name) ||
-            cache.imagePaths.contains("/" + framework + "/Versions/Current/" + name);
+        String normalized = relative.startsWith("/") ? relative : "/" + relative;
+        if (cache.imagePaths.contains(normalized)) return true;
+
+        // Accept both the framework's public symlink path and its resolved
+        // Versions/A|B|Current binary path. Do not append Versions/A twice.
+        int frameworkEnd = normalized.indexOf(".framework/");
+        if (frameworkEnd < 0) return false;
+        String frameworkRoot = normalized.substring(0, frameworkEnd + ".framework".length());
+        String name = normalized.substring(normalized.lastIndexOf('/') + 1);
+        return cache.imagePaths.contains(frameworkRoot + "/" + name) ||
+            cache.imagePaths.contains(frameworkRoot + "/Versions/A/" + name) ||
+            cache.imagePaths.contains(frameworkRoot + "/Versions/B/" + name) ||
+            cache.imagePaths.contains(frameworkRoot + "/Versions/Current/" + name);
     }
 
     private static String readAsciiAt(RandomAccessFile in, long offset, int length) throws IOException {
