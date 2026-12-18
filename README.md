@@ -11,7 +11,7 @@ The app currently provides:
 - ZIP extraction into app-private storage with path-traversal and extraction-size checks.
 - Legacy VFDecrypt v1 root-filesystem DMG decryption for iPhone4,1 / iOS 6.1.3 / build 10B329.
 - UDIF/BLKX inspection and read-only HFSX/HFS+ Catalog and data-fork extraction.
-- RootFS inspection, Mach-O inventory, symbolic-link manifest checks, and diagnostic report copying.
+- RootFS inspection, focused ARM Mach-O audits for launchd, dyld, SpringBoard and core system libraries, symbolic-link manifest checks, and diagnostic report copying.
 - A best-effort GitHub Releases update check.
 
 The app does not flash or modify a physical iPhone. Firmware processing takes place in the app's private storage.
@@ -44,6 +44,12 @@ The current extractor has known limits:
 - A file's presence in the extracted tree does not prove that it is a valid executable or compatible with Android.
 
 The RootFS extraction and audit work is experimental. A successful extraction means the parsed data forks were written with the expected lengths; it does not mean that iOS can boot or that SpringBoard can run.
+
+### Stage 4.4 — focused Mach-O audit
+
+The Android RootFS inspector checks the extracted `launchd`, `dyld`, `SpringBoard`, `IOKit`, `System`, `libSystem.B.dylib`, `CoreFoundation`, `UIKit`, and `QuartzCore` binaries. For each target it reports whether the path resolves, file size, Mach-O magic, CPU architecture, file type, and `LC_ENCRYPTION_INFO` / `cryptid` when present. FAT/FAT64 files are inspected through a supported ARM slice (ARMv7 preferred, ARMv6 and ARMv7s as fallbacks).
+
+This is a read-only file-format audit. A valid Mach-O header does not prove that the binary's dependencies resolve, that all required resources were extracted, or that the binary can execute in the Android environment. Stage 4.5 dependency resolution remains a separate check.
 
 ## Project roadmap: 9 stages
 
