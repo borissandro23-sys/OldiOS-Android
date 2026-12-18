@@ -926,6 +926,19 @@ public class MainActivity extends Activity {
         android.widget.Toast.makeText(this, "Полный отчёт скопирован", android.widget.Toast.LENGTH_SHORT).show();
     }
 
+    private File getResourceForkOutputDirectory() {
+        File[] mediaDirs = getExternalMediaDirs();
+        if (mediaDirs != null) {
+            for (File mediaDir : mediaDirs) {
+                if (mediaDir == null) continue;
+                File output = new File(mediaDir, "ResourceForks");
+                if ((!output.exists() && output.mkdirs()) ||
+                    (output.isDirectory() && output.canWrite())) return output;
+            }
+        }
+        return new File(getFilesDir(), "ResourceForks");
+    }
+
     private void extractHfsxRootDmg() {
         if (hfsxExtractionRunning) {
             setStatus("Извлечение HFSX уже выполняется.");
@@ -945,7 +958,8 @@ public class MainActivity extends Activity {
         worker.execute(() -> {
             final long[] lastUiBytes = {0};
             try {
-                String report = HfsxExtractor.extract(image, destination,
+                File resourceForkDirectory = getResourceForkOutputDirectory();
+                String report = HfsxExtractor.extract(image, destination, resourceForkDirectory,
                     (completed, total, written, totalBytes, currentPath) -> {
                         if (cancelHfsxExtraction) return false;
                         boolean update = completed == 0 || completed >= total ||
