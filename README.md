@@ -23,7 +23,7 @@ The current extraction work targets the decrypted root filesystem image `048-261
 Implemented in the HFSX extraction path:
 - UDIF trailer and BLKX run validation.
 - HFSX volume-header and allocation geometry checks.
-- Extents Overflow and Catalog B-tree parsing.
+- Extents Overflow, Catalog, and read-only Attributes B-tree parsing.
 - Catalog folder/file records and data-fork extent resolution.
 - Data-fork extraction with size and path-boundary checks.
 - Per-file SHA-256 verification: hash source bytes during extraction, read each staged file back, compare hashes, and write `.oldios-integrity.tsv`.
@@ -37,7 +37,7 @@ Implemented in the HFSX extraction path:
 - RootFS structure auditing for CNID uniqueness, root-folder identity, parent references, resolved Catalog paths, duplicate sibling names, and symbolic-link manifest coverage.
 
 The current extractor has known limits:
-- Resource forks are not extracted.
+- Resource forks are not extracted; the Attributes B-tree audit reports Resource Fork and `com.apple.decmpfs` metadata for the critical boot files when present.
 - Extended attributes and Finder metadata are not restored.
 - Original owner/group IDs and POSIX permissions are not applied to extracted Android files.
 - HFS symbolic links are recorded and resolved virtually by the inspector; native filesystem symlinks are not created.
@@ -46,7 +46,7 @@ The current extractor has known limits:
 
 The RootFS extraction and audit work is experimental. A successful extraction means the parsed data forks were written with the expected lengths; it does not mean that iOS can boot or that SpringBoard can run.
 
-### Stage 4.4 — focused Mach-O audit
+### Stage 4.4.1 — HFSX Attributes B-tree audit\n\nThe extractor reads the Attributes Fork (special file CNID 8), resolves its extents through the Extents Overflow file, and audits attribute records for `launchd` (CNID 52564), `dyld` (CNID 51721), and `SpringBoard` (CNID 45110). It reports inline attribute sizes, `com.apple.decmpfs` header fields when present, and Resource Fork logical sizes/extents. This is metadata inspection only; it does not decompress files or extract Resource Fork contents.\n\n### Stage 4.4 — focused Mach-O audit
 
 The Android RootFS inspector checks the extracted `launchd`, `dyld`, `SpringBoard`, `IOKit`, `System`, `libSystem.B.dylib`, `CoreFoundation`, `UIKit`, and `QuartzCore` binaries. For each target it reports whether the path resolves, file size, Mach-O magic, CPU architecture, file type, and `LC_ENCRYPTION_INFO` / `cryptid` when present. FAT/FAT64 files are inspected through a supported ARM slice (ARMv7 preferred, ARMv6 and ARMv7s as fallbacks).
 
@@ -74,7 +74,7 @@ Stages describe project milestones, not guaranteed compatibility. Each stage mus
 
 ### Versioning
 
-- Current development version: **0.4.13**.
+- Current development version: **0.4.15**.
 - All development builds before the stable release use the **0.x.y** version series and are marked **Pre-release**.
 - Stage 4 development continues with patch releases such as 0.4.12 and later.
 - **1.0.0** is reserved for the stable release after Stage 9 acceptance criteria and end-to-end tests are met.

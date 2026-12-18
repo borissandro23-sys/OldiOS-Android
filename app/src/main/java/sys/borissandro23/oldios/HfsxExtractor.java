@@ -408,6 +408,8 @@ public final class HfsxExtractor {
             byte[] catalogTree = readForkBytes(reader, catalogMap, catalogFork,
                 allocationBlockSize, totalAllocationBlocks, MAX_TREE_BYTES, "Catalog file");
             Catalog catalog = parseCatalog(catalogTree);
+            Fork attributesFork = parseFork(volumeHeader, 352);
+            String attributesAudit = inspectAttributes(reader, attributesFork, overflow, allocationBlockSize, totalAllocationBlocks);
 
             Folder rootFolder = catalog.folders.get(2L);
             if (rootFolder == null)
@@ -544,6 +546,7 @@ public final class HfsxExtractor {
                 .append("Записано data fork: ").append(progress.writtenBytes).append(" байт\n")
                 .append("Неизвестных Catalog records: ").append(catalog.unknownRecords).append('\n')
                 .append("Записи Catalog обработаны: ").append(catalog.parsedRecords).append('\n')
+                .append(attributesAudit)
                 .append("Resource fork: не извлекался\n")
                 .append("Extended attributes и метаданные Finder: не извлекались\n")
                 .append("Каталог результата: ").append(destination.getAbsolutePath()).append('\n')
@@ -566,6 +569,103 @@ public final class HfsxExtractor {
         } finally {
             if (!published && staging.exists()) deleteRecursively(staging);
         }
+    }
+
+
+    /** Read-only audit of HFSX Attributes B-tree records for the three boot targets. */
+    private static String inspectAttributes(VolumeReader reader, Fork attributesFork,
+            Map<ExtentKey, List<Extent>> overflow, long blockSize, long volumeBlocks)
+            throws Exception {
+        StringBuilder out = new StringBuilder("\\nHFSX ATTRIBUTES B-TREE AUDIT\\n");
+        out.append("Attributes Fork: logicalSize=").append(attributesFork.logicalSize)
+            .append("; totalBlocks=").append(attributesFork.totalBlocks)
+            .append("; inlineExtents=").append(formatExtents(attributesFork.inlineExtents)).append('\\n');
+        if (attributesFork.logicalSize == 0) {
+            out.append("Status: EMPTY_ATTRIBUTES_FORK\\n");
+            return out.toString();
+        }
+        List<Extent> extents = resolveForkExtents(attributesFork, 8L, 0, overflow,
+            blockSize, volumeBlocks, "Attributes file CNID 8");
+        byte[] tree = readForkBytes(reader, extents, attributesFork, blockSize,
+            volumeBlocks, MAX_TREE_BYTES, "Attributes file");
+        final long[] ids = {52564L, 51721L, 45110L};
+        final String[] names = {"launchd", "dyld", "SpringBoard"};
+        final String[][] found = new String[3][];
+        final long[] counts = new long[2];
+        walkLeafRecords(tree, new RecordVisitor() {
+            @Override public void visit(byte[] b, int start, int end) throws Exception {
+                int keyLength = UdifInspector.u16(b, start);
+                int key = start + 2;
+                if (keyLength < 12 || keyLength > end - key)
+                    throw new IOException("Некорректный HFSPlusAttrKey.");
+                long cnid = UdifInspector.u32(b, key + 2);
+                long startBlock = UdifInspector.u32(b, key + 6);
+                int nameLength = UdifInspector.u16(b, key + 10);
+                if (12L + nameLength * 2L > keyLength)
+                    throw new IOException("Имя HFS attribute выходит за границы ключа.");
+                String attrName = new String(b, key + 12, nameLength * 2, StandardCharsets.UTF_16BE);
+                int data = key + keyLength;
+                if ((data & 1) != 0) data++;
+                if (data > end - 4) throw new IOException("Нет типа HFS attribute record.");
+                long type = UdifInspector.u32(b, data);
+                counts[0]++;
+                int target = -1;
+                for (int i=0;i<ids.length;i++) if (ids[i]==cnid) target=i;
+                if (target<0) return;
+                counts[1]++;
+                StringBuilder line = new StringBuilder(names[target]).append(": ")
+                    .append("CNID=").append(cnid).append("; name=").append(attrName)
+                    .append("; startBlock=").append(startBlock)
+                    .append("; recordType=0x").append(String.format(Locale.US,"%08X",type));
+                if (type==0x10L) {
+                    if (data>end-12) throw new IOException("Укороченная inline attribute запись.");
+                    long size=UdifInspector.u32(b,data+8);
+                    if (size>end-(data+12)) throw new IOException("Inline attribute выходит за запись.");
+                    line.append("; inlineSize=").append(size);
+                    if ("com.apple.decmpfs".equals(attrName)) {
+                        int n=(int)Math.min(size,16L);
+                        line.append("; header=").append(hexBytes(b,data+12,data+12+n));
+                        if (size>=16 && ascii(b,data+12,"fpmc")) {
+                            line.append("; decmpfsMagic=fpmc; compressionType=")
+                                .append(UdifInspector.u32(b,data+16))
+                                .append("; uncompressedSize=").append(UdifInspector.u64(b,data+20));
+                        } else line.append("; decmpfsMagic=NOT_FPMC");
+                    }
+                } else if (type==0x20L) {
+                    Fork fork=parseFork(b,data+8);
+                    line.append("; forkLogicalSize=").append(fork.logicalSize)
+                        .append("; forkTotalBlocks=").append(fork.totalBlocks)
+                        .append("; inlineExtents=").append(formatExtents(fork.inlineExtents));
+                } else if (type==0x30L) {
+                    line.append("; extentRecordBytes=").append(end-data-4);
+                } else {
+                    line.append("; recordDataBytes=").append(end-data-4);
+                }
+                if(found[target]==null) found[target]=new String[]{line.toString()};
+                else {
+                    String[] old=found[target];
+                    String[] next=Arrays.copyOf(old,old.length+1);
+                    next[old.length]=line.toString();found[target]=next;
+                }
+            }
+        });
+        out.append("B-tree records=").append(counts[0]).append("; target records=").append(counts[1]).append('\\n');
+        for(int i=0;i<names.length;i++){
+            out.append(names[i]).append(": ");
+            if(found[i]==null) out.append("NO_ATTRIBUTE_RECORDS\\n");
+            else {out.append('\\n');for(String line:found[i])out.append("  ").append(line).append('\\n');}
+        }
+        out.append("Metadata only: no Resource Fork extraction or decmpfs decompression.\\n");
+        return out.toString();
+    }
+
+    private static String formatExtents(List<Extent> extents) {
+        StringBuilder out=new StringBuilder("[");
+        for(int i=0;i<extents.size();i++){
+            if(i>0)out.append(',');
+            Extent e=extents.get(i);out.append(e.startBlock).append(':').append(e.blockCount);
+        }
+        return out.append(']').toString();
     }
 
     private static Catalog parseCatalog(byte[] tree) throws Exception {
