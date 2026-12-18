@@ -1124,9 +1124,19 @@ public final class HfsxExtractor {
             if (file.relativePath != null) filesByPath.put(file.relativePath, file);
         }
 
-        File manifest = new File(staging, ".oldios-symlink-resolution.tsv");
         int total = 0;
         int targetRead = 0;
+        for (FileEntry file : catalog.files) {
+            if (!file.isSymlink()) continue;
+            total++;
+            String target = readSymlinkPayload(staging, file);
+            if (target != null) {
+                targets.put(file.relativePath, target);
+                targetRead++;
+            }
+        }
+
+        File manifest = new File(staging, ".oldios-symlink-resolution.tsv");
         int resolved = 0;
         int unresolved = 0;
         StringBuilder examples = new StringBuilder();
@@ -1135,16 +1145,13 @@ public final class HfsxExtractor {
                 .getBytes(StandardCharsets.US_ASCII));
             for (FileEntry file : catalog.files) {
                 if (!file.isSymlink()) continue;
-                total++;
-                String target = readSymlinkPayload(staging, file);
+                String target = targets.get(file.relativePath);
                 String status;
                 String resolution;
                 if (target == null) {
                     status = "NO_TARGET";
                     resolution = "Цель ссылки не прочитана из payload";
                 } else {
-                    targetRead++;
-                    targets.put(file.relativePath, target);
                     resolution = resolveCatalogPath(file.relativePath, foldersByPath,
                         filesByPath, targets);
                     status = resolution.startsWith("FOUND_") ? "RESOLVED" : "UNRESOLVED";
@@ -1217,7 +1224,6 @@ public final class HfsxExtractor {
             Map<String, FileEntry> files, Map<String, String> targets) {
         ArrayList<String> pending = new ArrayList<>();
         String normalizedInput = inputPath == null ? "" : inputPath;
-        boolean absolute = normalizedInput.startsWith("/");
         String[] initial = normalizedInput.split("/");
         for (String part : initial) if (!part.isEmpty()) pending.add(part);
         String current = "";
