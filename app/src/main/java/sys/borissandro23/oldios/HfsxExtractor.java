@@ -548,6 +548,7 @@ public final class HfsxExtractor {
                 .append("Каталог результата: ").append(destination.getAbsolutePath()).append('\n')
                 .append("Проверка записи: все data fork записаны с ожидаемой длиной.");
             appendCatalogTargetAudit(report, catalog);
+            appendSymlinkResolutionAudit(report, catalog, staging);
             appendCatalogMissingTargetInvestigation(report, catalog);
             appendCatalogTargetNameAudit(report, catalog);
             appendCatalogRawRecordAudit(report, catalog);
@@ -1104,6 +1105,167 @@ public final class HfsxExtractor {
             else escaped.append(c);
         }
         return escaped.toString();
+    }
+
+    /**
+     * Resolves HFS symbolic links against the original Catalog namespace.
+     * Android keeps link payloads as regular files; this audit never creates
+     * host symlinks and never follows paths outside the extracted RootFS.
+     */
+    private static void appendSymlinkResolutionAudit(StringBuilder report, Catalog catalog,
+            File staging) throws Exception {
+        Map<String, Folder> foldersByPath = new HashMap<>();
+        Map<String, FileEntry> filesByPath = new HashMap<>();
+        Map<String, String> targets = new HashMap<>();
+        for (Folder folder : catalog.folders.values()) {
+            if (folder.relativePath != null) foldersByPath.put(folder.relativePath, folder);
+        }
+        for (FileEntry file : catalog.files) {
+            if (file.relativePath != null) filesByPath.put(file.relativePath, file);
+        }
+
+        File manifest = new File(staging, ".oldios-symlink-resolution.tsv");
+        int total = 0;
+        int targetRead = 0;
+        int resolved = 0;
+        int unresolved = 0;
+        StringBuilder examples = new StringBuilder();
+        try (FileOutputStream output = new FileOutputStream(manifest)) {
+            output.write("path_b64\ttarget_b64\tstatus\tresolution\n"
+                .getBytes(StandardCharsets.US_ASCII));
+            for (FileEntry file : catalog.files) {
+                if (!file.isSymlink()) continue;
+                total++;
+                String target = readSymlinkPayload(staging, file);
+                String status;
+                String resolution;
+                if (target == null) {
+                    status = "NO_TARGET";
+                    resolution = "Цель ссылки не прочитана из payload";
+                } else {
+                    targetRead++;
+                    targets.put(file.relativePath, target);
+                    resolution = resolveCatalogPath(file.relativePath, foldersByPath,
+                        filesByPath, targets);
+                    status = resolution.startsWith("FOUND_") ? "RESOLVED" : "UNRESOLVED";
+                }
+                if ("RESOLVED".equals(status)) {
+                    resolved++;
+                } else {
+                    unresolved++;
+                    if (examples.length() < 5000) {
+                        examples.append("  ").append(file.relativePath)
+                            .append(" -> ").append(target == null ? "<нет цели>" : target)
+                            .append(" [").append(resolution).append("]\n");
+                    }
+                }
+                String path64 = android.util.Base64.encodeToString(
+                    file.relativePath.getBytes(StandardCharsets.UTF_8), android.util.Base64.NO_WRAP);
+                String target64 = target == null ? "" : android.util.Base64.encodeToString(
+                    target.getBytes(StandardCharsets.UTF_8), android.util.Base64.NO_WRAP);
+                String line = path64 + "\t" + target64 + "\t" + status + "\t" +
+                    android.util.Base64.encodeToString(
+                        resolution.getBytes(StandardCharsets.UTF_8), android.util.Base64.NO_WRAP) + "\n";
+                output.write(line.getBytes(StandardCharsets.US_ASCII));
+            }
+            output.flush();
+            output.getFD().sync();
+        }
+
+        report.append("\nHFSX SYMLINK TARGET RESOLUTION AUDIT\n");
+        report.append("Ссылок в Catalog: ").append(total)
+            .append("; цели прочитаны: ").append(targetRead)
+            .append("; разрешены: ").append(resolved)
+            .append("; не разрешены: ").append(unresolved).append('\n');
+        report.append("Полный результат: .oldios-symlink-resolution.tsv\n");
+        if (examples.length() > 0) {
+            report.append("Примеры неразрешённых ссылок:\n").append(examples);
+        }
+
+        String[] expected = {
+            "System/Library/Frameworks/IOKit.framework/Versions/A/Resources",
+            "System/Library/PrivateFrameworks/GPUSupport.framework/PrivateHeaders",
+            "System/Library/Filesystems/msdos.fs/Contents/Resources/newfs_msdos"
+        };
+        report.append("Проверка трёх ранее отсутствовавших путей с учётом symlink:\n");
+        for (String path : expected) {
+            report.append("  ").append(path).append(" => ")
+                .append(resolveCatalogPath(path, foldersByPath, filesByPath, targets))
+                .append('\n');
+        }
+    }
+
+    private static String readSymlinkPayload(File staging, FileEntry file) throws Exception {
+        File payload = safeChild(staging, file.relativePath);
+        if (!payload.isFile() || payload.length() <= 0 || payload.length() > 4096) return null;
+        byte[] bytes = new byte[(int) payload.length()];
+        try (java.io.FileInputStream input = new java.io.FileInputStream(payload)) {
+            int offset = 0;
+            while (offset < bytes.length) {
+                int count = input.read(bytes, offset, bytes.length - offset);
+                if (count < 0) return null;
+                offset += count;
+            }
+        }
+        String target = new String(bytes, StandardCharsets.UTF_8);
+        if (target.isEmpty() || target.indexOf('\0') >= 0 ||
+            target.indexOf('\n') >= 0 || target.indexOf('\r') >= 0) return null;
+        return target;
+    }
+
+    private static String resolveCatalogPath(String inputPath, Map<String, Folder> folders,
+            Map<String, FileEntry> files, Map<String, String> targets) {
+        ArrayList<String> pending = new ArrayList<>();
+        String normalizedInput = inputPath == null ? "" : inputPath;
+        boolean absolute = normalizedInput.startsWith("/");
+        String[] initial = normalizedInput.split("/");
+        for (String part : initial) if (!part.isEmpty()) pending.add(part);
+        String current = "";
+        Set<String> visitedLinks = new HashSet<>();
+        int linkHops = 0;
+
+        while (!pending.isEmpty()) {
+            String component = pending.remove(0);
+            if (component.isEmpty() || ".".equals(component)) continue;
+            if ("..".equals(component)) {
+                int slash = current.lastIndexOf('/');
+                current = slash < 0 ? "" : current.substring(0, slash);
+                continue;
+            }
+            String candidate = current.isEmpty() ? component : current + "/" + component;
+            Folder folder = folders.get(candidate);
+            FileEntry file = files.get(candidate);
+
+            if (file != null && file.isSymlink()) {
+                if (++linkHops > 40) return "SYMLINK_LIMIT: превышено 40 переходов";
+                if (!visitedLinks.add(candidate)) return "SYMLINK_LOOP: " + candidate;
+                String target = targets.get(candidate);
+                if (target == null) return "NO_TARGET: " + candidate;
+                if (target.startsWith("/")) current = "";
+                ArrayList<String> replacement = new ArrayList<>();
+                for (String part : target.split("/")) {
+                    if (!part.isEmpty()) replacement.add(part);
+                }
+                replacement.addAll(pending);
+                pending = replacement;
+                continue;
+            }
+
+            if (folder != null) {
+                current = candidate;
+                if (pending.isEmpty()) return "FOUND_DIRECTORY: " + current;
+                continue;
+            }
+            if (file != null) {
+                if (!pending.isEmpty()) return "BLOCKED_BY_FILE: " + candidate;
+                return "FOUND_FILE: " + candidate;
+            }
+            return "MISSING: " + candidate;
+        }
+        if (current.isEmpty()) return "FOUND_ROOT";
+        if (folders.containsKey(current)) return "FOUND_DIRECTORY: " + current;
+        if (files.containsKey(current)) return "FOUND_FILE: " + current;
+        return "MISSING: " + current;
     }
 
     private static void appendCatalogMissingTargetInvestigation(StringBuilder report, Catalog catalog) {
