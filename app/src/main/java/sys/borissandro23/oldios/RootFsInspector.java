@@ -60,6 +60,7 @@ public final class RootFsInspector {
         String architecture = "";
         String fileType = "";
         long size;
+        String encryption = "LC_ENCRYPTION_INFO отсутствует";
     }
 
     private static final class LinkAudit {
@@ -161,7 +162,13 @@ public final class RootFsInspector {
         String[][] executableTargets = {
             {"launchd", "sbin/launchd"},
             {"dyld", "usr/lib/dyld"},
-            {"SpringBoard", "System/Library/CoreServices/SpringBoard.app/SpringBoard"}
+            {"SpringBoard", "System/Library/CoreServices/SpringBoard.app/SpringBoard"},
+            {"IOKit", "System/Library/Frameworks/IOKit.framework/Versions/A/IOKit"},
+            {"System", "System/Library/Frameworks/System.framework/Versions/B/System"},
+            {"libSystem.B.dylib", "usr/lib/libSystem.B.dylib"},
+            {"CoreFoundation", "System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation"},
+            {"UIKit", "System/Library/Frameworks/UIKit.framework/Versions/A/UIKit"},
+            {"QuartzCore", "System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore"}
         };
         List<ExecutableAudit> executableAudits = new ArrayList<>();
         int validExecutables = 0;
@@ -174,7 +181,7 @@ public final class RootFsInspector {
             (validExecutables > 0 ? "WARNING" : "FAIL");
         checks.add(new Check("Executable audit", executableStatus,
             "Mach-O: " + validExecutables + "/" + executableTargets.length +
-            "; проверены launchd, dyld, SpringBoard"));
+            "; проверены launchd, dyld, SpringBoard, IOKit, System, libSystem, CoreFoundation, UIKit, QuartzCore"));
 
         StringBuilder report = new StringBuilder();
         report.append("ПРОВЕРКА ROOTFS iOS 6.1.3\n");
@@ -196,6 +203,7 @@ public final class RootFsInspector {
             report.append("  Resolved: ").append(a.resolvedPath.isEmpty() ? "нет" : a.resolvedPath).append("\\n");
             report.append("  Size: ").append(a.size).append(" bytes; magic: ").append(a.magic).append("\\n");
             if (!a.architecture.isEmpty()) report.append("  ").append(a.architecture).append("; ").append(a.fileType).append("\\n");
+            report.append("  Encryption: ").append(a.encryption).append("\\n");
         }
         report.append("\\n");
         report.append("MACH-O INVENTORY / LOAD COMMANDS\\n");
@@ -241,19 +249,59 @@ public final class RootFsInspector {
             try (RandomAccessFile in = new RandomAccessFile(file, "r")) {
                 int magic = readIntBEAt(in, 0);
                 a.magic = String.format(Locale.US, "0x%08X", magic);
-                MachORecord parsed = parseMachOSlice(in, 0, in.length(), a.resolvedPath);
+                MachORecord parsed = parseTargetMachO(in, a.resolvedPath);
                 if (parsed == null) {
-                    a.result = "NOT_MACH_O";
+                    a.result = "NOT_MACH_O_OR_NO_SUPPORTED_ARM_SLICE";
                     return a;
                 }
                 a.result = parsed.error.isEmpty() ? "MACH-O" : "MACH-O_HEADER_WARNING";
                 a.architecture = parsed.architecture;
                 a.fileType = parsed.fileType;
+                a.encryption = parsed.encrypted ? "cryptid=" + parsed.cryptid +
+                    (parsed.cryptid == 0 ? " (not encrypted)" : " (encrypted)") :
+                    "LC_ENCRYPTION_INFO отсутствует";
             }
         } catch (Exception e) {
             a.result = "READ_ERROR: " + e.getClass().getSimpleName();
         }
         return a;
+    }
+
+    /** Select an ARM slice from FAT/FAT64 images before parsing its Mach-O header. */
+    private static MachORecord parseTargetMachO(RandomAccessFile in, String path) throws IOException {
+        long length = in.length();
+        if (length < 4) return null;
+        int magic = readIntBEAt(in, 0);
+        if (magic != 0xcafebabe && magic != 0xcafebabf)
+            return parseMachOSlice(in, 0, length, path);
+
+        if (length < 8) return null;
+        long count = readUInt32BE(in, 4);
+        int entrySize = magic == 0xcafebabf ? 32 : 20;
+        if (count == 0 || count > 64 || 8L + count * entrySize > length) return null;
+
+        long bestOffset = -1;
+        long bestSize = 0;
+        int bestScore = 0;
+        for (int i = 0; i < count; i++) {
+            long entry = 8L + (long)i * entrySize;
+            int cpu = readIntBEAt(in, entry);
+            int subtype = readIntBEAt(in, entry + 4) & 0x00ffffff;
+            long offset = magic == 0xcafebabf ? readInt64BEAt(in, entry + 8) :
+                readUInt32BE(in, entry + 8);
+            long size = magic == 0xcafebabf ? readInt64BEAt(in, entry + 16) :
+                readUInt32BE(in, entry + 12);
+            int score = cpu == 12 && subtype == 9 ? 3 :
+                (cpu == 12 && subtype == 6 ? 2 : (cpu == 12 && subtype == 11 ? 1 : 0));
+            if (score > bestScore && offset >= 0 && size >= 28 &&
+                offset <= length && size <= length - offset) {
+                bestScore = score;
+                bestOffset = offset;
+                bestSize = size;
+            }
+        }
+        if (bestOffset < 0) return null;
+        return parseMachOSlice(in, bestOffset, bestSize, path + " [ARM FAT slice]");
     }
 
     private static File frameworkBinary(File root, String relative, Map<String, String> links) {
