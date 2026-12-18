@@ -46,7 +46,11 @@ The current extractor has known limits:
 
 The RootFS extraction and audit work is experimental. A successful extraction means the parsed data forks were written with the expected lengths; it does not mean that iOS can boot or that SpringBoard can run.
 
-### Stage 4.4.1 — HFSX Attributes B-tree audit\n\nThe extractor reads the Attributes Fork (special file CNID 8), resolves its extents through the Extents Overflow file, and audits attribute records for `launchd` (CNID 52564), `dyld` (CNID 51721), and `SpringBoard` (CNID 45110). It decodes the packed HFSPlusAttrKey fields and the HFSPlusAttrData inline-value layout, reports `com.apple.decmpfs` headers when present, and validates Resource Fork descriptors. This is metadata inspection only; it does not decompress files or extract Resource Fork contents.\n\n### Stage 4.4 — focused Mach-O audit
+### Stage 4.4.1 — HFSX Attributes B-tree audit
+
+The extractor reads the Attributes Fork (special file CNID 8), resolves its extents through the Extents Overflow file, and audits attribute records for `launchd` (CNID 52564), `dyld` (CNID 51721), and `SpringBoard` (CNID 45110). The `com.apple.decmpfs` header's numeric fields are decoded as little-endian values. The audit also reads each target's Resource Fork descriptor from its Catalog File record and resolves its extents through the Extents Overflow file. It reports Resource Fork sizes and extents but does not yet extract or decompress the payload.
+
+### Stage 4.4 — focused Mach-O audit
 
 The Android RootFS inspector checks the extracted `launchd`, `dyld`, `SpringBoard`, `IOKit`, `System`, `libSystem.B.dylib`, `CoreFoundation`, `UIKit`, and `QuartzCore` binaries. For each target it reports whether the path resolves, file size, Mach-O magic, CPU architecture, file type, and `LC_ENCRYPTION_INFO` / `cryptid` when present. FAT/FAT64 files are inspected through a supported ARM slice (ARMv7 preferred, ARMv6 and ARMv7s as fallbacks).
 
@@ -74,7 +78,7 @@ Stages describe project milestones, not guaranteed compatibility. Each stage mus
 
 ### Versioning
 
-- Current development version: **0.4.15**.
+- Current development version: **0.4.17**.
 - All development builds before the stable release use the **0.x.y** version series and are marked **Pre-release**.
 - Stage 4 development continues with patch releases such as 0.4.12 and later.
 - **1.0.0** is reserved for the stable release after Stage 9 acceptance criteria and end-to-end tests are met.

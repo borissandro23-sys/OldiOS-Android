@@ -88,6 +88,7 @@ public final class HfsxExtractor {
         final long parentId;
         final String name;
         final Fork dataFork;
+        final Fork resourceFork;
         final int fileMode;
         final long ownerId, groupId, special;
         final int adminFlags, ownerFlags;
@@ -96,7 +97,7 @@ public final class HfsxExtractor {
         final String finderType, finderCreator;
         String relativePath;
         List<Extent> resolvedExtents;
-        FileEntry(long id, long parentId, String name, Fork dataFork, int fileMode,
+        FileEntry(long id, long parentId, String name, Fork dataFork, Fork resourceFork, int fileMode,
                   long ownerId, long groupId, int adminFlags, int ownerFlags,
                   long special, String finderType, String finderCreator,
                   int catalogKeyLength, int recordDataOffset, int recordFlags,
@@ -105,6 +106,7 @@ public final class HfsxExtractor {
             this.parentId = parentId;
             this.name = name;
             this.dataFork = dataFork;
+            this.resourceFork = resourceFork;
             this.fileMode = fileMode;
             this.ownerId = ownerId;
             this.groupId = groupId;
@@ -409,7 +411,7 @@ public final class HfsxExtractor {
                 allocationBlockSize, totalAllocationBlocks, MAX_TREE_BYTES, "Catalog file");
             Catalog catalog = parseCatalog(catalogTree);
             Fork attributesFork = parseFork(volumeHeader, 352);
-            String attributesAudit = inspectAttributes(reader, attributesFork, overflow, allocationBlockSize, totalAllocationBlocks);
+            String attributesAudit = inspectAttributes(reader, attributesFork, overflow, catalog, allocationBlockSize, totalAllocationBlocks);
 
             Folder rootFolder = catalog.folders.get(2L);
             if (rootFolder == null)
@@ -574,7 +576,7 @@ public final class HfsxExtractor {
 
     /** Read-only audit of HFSX Attributes B-tree records for the three boot targets. */
     private static String inspectAttributes(VolumeReader reader, Fork attributesFork,
-            Map<ExtentKey, List<Extent>> overflow, long blockSize, long volumeBlocks)
+            Map<ExtentKey, List<Extent>> overflow, Catalog catalog, long blockSize, long volumeBlocks)
             throws Exception {
         StringBuilder out = new StringBuilder("\nHFSX ATTRIBUTES B-TREE AUDIT\n");
         out.append("Attributes Fork: logicalSize=").append(attributesFork.logicalSize)
@@ -627,8 +629,8 @@ public final class HfsxExtractor {
                         line.append("; header=").append(hexBytes(b,data+16,data+16+n));
                         if (size>=16 && ascii(b,data+16,"fpmc")) {
                             line.append("; decmpfsMagic=fpmc; compressionType=")
-                                .append(UdifInspector.u32(b,data+20))
-                                .append("; uncompressedSize=").append(UdifInspector.u64(b,data+24));
+                                .append(u32le(b,data+20))
+                                .append("; uncompressedSize=").append(u64le(b,data+24));
                         } else line.append("; decmpfsMagic=NOT_FPMC");
                     }
                 } else if (type==0x20L) {
@@ -641,6 +643,23 @@ public final class HfsxExtractor {
                     line.append("; extentRecordBytes=").append(end-data-4);
                 } else {
                     line.append("; recordDataBytes=").append(end-data-4);
+                }
+                FileEntry targetFile = null;
+                for (FileEntry candidate : catalog.files) {
+                    if (candidate.id == cnid) { targetFile = candidate; break; }
+                }
+                if (targetFile == null) {
+                    line.append("; RESOURCE_FORK_FILE_RECORD_NOT_FOUND");
+                } else {
+                    Fork resource = targetFile.resourceFork;
+                    line.append("; resourceForkLogicalSize=").append(resource.logicalSize)
+                        .append("; resourceForkTotalBlocks=").append(resource.totalBlocks)
+                        .append("; resourceForkInlineExtents=").append(formatExtents(resource.inlineExtents));
+                    if (resource.logicalSize > 0) {
+                        List<Extent> resourceExtents = resolveForkExtents(resource, cnid, 0xFF,
+                            overflow, blockSize, volumeBlocks, names[target] + " Resource Fork");
+                        line.append("; resourceForkResolvedExtents=").append(formatExtents(resourceExtents));
+                    }
                 }
                 if(found[target]==null) found[target]=new String[]{line.toString()};
                 else {
@@ -721,7 +740,8 @@ public final class HfsxExtractor {
                     String finderType = fourCC(bytes, dataStart + 48);
                     String finderCreator = fourCC(bytes, dataStart + 52);
                     Fork dataFork = parseFork(bytes, dataStart + 88);
-                    catalog.files.add(new FileEntry(fileId, parentId, name, dataFork,
+                    Fork resourceFork = parseFork(bytes, dataStart + 168);
+                    catalog.files.add(new FileEntry(fileId, parentId, name, dataFork, resourceFork,
                         fileMode, ownerId, groupId, adminFlags, ownerFlags, special,
                         finderType, finderCreator, keyLength, dataStart, recordFlags,
                         specialRawHex));
@@ -2140,6 +2160,20 @@ public final class HfsxExtractor {
         if (a < 0 || b < 0 || a > Long.MAX_VALUE - b)
             throw new IOException(label + ": переполнение.");
         return a + b;
+    }
+
+
+    private static long u32le(byte[] b, int p) {
+        return ((long)(b[p] & 255)) | ((long)(b[p+1] & 255) << 8) |
+            ((long)(b[p+2] & 255) << 16) | ((long)(b[p+3] & 255) << 24);
+    }
+
+    private static long u64le(byte[] b, int p) throws IOException {
+        long low = u32le(b, p);
+        long high = u32le(b, p + 4);
+        if ((high & 0x80000000L) != 0)
+            throw new IOException("decmpfs uncompressedSize exceeds signed 64-bit range.");
+        return (high << 32) | low;
     }
 
     private static boolean ascii(byte[] bytes, int offset, String value) {
