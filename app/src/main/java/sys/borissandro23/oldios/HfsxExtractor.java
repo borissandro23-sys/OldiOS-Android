@@ -1246,7 +1246,7 @@ public final class HfsxExtractor {
             if (expectedPath.equals(folder.relativePath)) {
                 report.append("FOUND_DIRECTORY: ").append(expectedPath)
                     .append(" [CNID=").append(folder.id)
-                    .append(", parent CNID=").append(folder.parentId).append("]\\n");
+                    .append(", parent CNID=").append(folder.parentId).append("]\n");
                 return;
             }
         }
@@ -1287,7 +1287,7 @@ public final class HfsxExtractor {
         }
         int count = 0;
         try (FileOutputStream output = new FileOutputStream(manifest)) {
-            output.write("path_b64\\tcnid\\tparent_cnid\\tsize\\tblocks\\tmode\\towner\\tgroup\\tadmin\\towner_flags\\tspecial\\tfinder_type\\tfinder_creator\\n".getBytes(StandardCharsets.US_ASCII));
+            output.write("path_b64\tcnid\tparent_cnid\tsize\tblocks\tmode\towner\tgroup\tadmin\towner_flags\tspecial\tfinder_type\tfinder_creator\n".getBytes(StandardCharsets.US_ASCII));
             for (FileEntry file : catalog.files) {
                 boolean inodeName = metadataFolder != null && file.parentId == metadataFolder.id &&
                     file.name.matches("iNode[0-9]+");
@@ -1295,7 +1295,7 @@ public final class HfsxExtractor {
                 boolean hardLinkStub = "hlnk".equals(file.finderType) && "hfs+".equals(file.finderCreator);
                 if (file.dataFork.logicalSize != 0 && !inodeName && !metadataChild && !hardLinkStub) continue;
                 String path64 = android.util.Base64.encodeToString(file.relativePath.getBytes(StandardCharsets.UTF_8), android.util.Base64.NO_WRAP);
-                String line = path64 + "\\t" + file.id + "\\t" + file.parentId + "\\t" + file.dataFork.logicalSize + "\\t" + file.dataFork.totalBlocks + "\\t" + String.format(Locale.US, "0x%04X", file.fileMode) + "\\t" + file.ownerId + "\\t" + file.groupId + "\\t" + file.adminFlags + "\\t" + file.ownerFlags + "\\t" + file.special + "\\t" + file.finderType + "\\t" + file.finderCreator + "\\n";
+                String line = path64 + "\t" + file.id + "\t" + file.parentId + "\t" + file.dataFork.logicalSize + "\t" + file.dataFork.totalBlocks + "\t" + String.format(Locale.US, "0x%04X", file.fileMode) + "\t" + file.ownerId + "\t" + file.groupId + "\t" + file.adminFlags + "\t" + file.ownerFlags + "\t" + file.special + "\t" + file.finderType + "\t" + file.finderCreator + "\n";
                 output.write(line.getBytes(StandardCharsets.UTF_8));
                 count++;
             }
@@ -1609,7 +1609,7 @@ public final class HfsxExtractor {
         long verifiedBytes = 0;
         byte[] buffer = new byte[IO_BUFFER_SIZE];
         try (FileOutputStream output = new FileOutputStream(manifest)) {
-            output.write("path_b64\\tsize\\tsha256\\n".getBytes(StandardCharsets.US_ASCII));
+            output.write("path_b64\tsize\tsha256\n".getBytes(StandardCharsets.US_ASCII));
             for (FileEntry entry : files) {
                 File extracted = safeChild(staging, entry.relativePath);
                 if (!extracted.isFile() || extracted.length() != entry.dataFork.logicalSize)
@@ -1627,7 +1627,7 @@ public final class HfsxExtractor {
                     throw new IOException("Read-back integrity: SHA-256 не совпал: " + entry.relativePath);
                 String path64 = android.util.Base64.encodeToString(
                     entry.relativePath.getBytes(StandardCharsets.UTF_8), android.util.Base64.NO_WRAP);
-                String line = path64 + "\\t" + entry.dataFork.logicalSize + "\\t" + actual + "\\n";
+                String line = path64 + "\t" + entry.dataFork.logicalSize + "\t" + actual + "\n";
                 output.write(line.getBytes(StandardCharsets.US_ASCII));
                 verifiedFiles++;
                 verifiedBytes = checkedAdd(verifiedBytes, entry.dataFork.logicalSize,
