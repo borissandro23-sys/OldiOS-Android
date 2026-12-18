@@ -596,14 +596,14 @@ public final class HfsxExtractor {
             @Override public void visit(byte[] b, int start, int end) throws Exception {
                 int keyLength = UdifInspector.u16(b, start);
                 int key = start + 2;
-                if (keyLength < 11 || keyLength > end - key)
+                if (keyLength < 12 || keyLength > end - key)
                     throw new IOException("Некорректный HFSPlusAttrKey.");
-                long cnid = UdifInspector.u32(b, key + 1);
-                long startBlock = UdifInspector.u32(b, key + 5);
-                int nameLength = UdifInspector.u16(b, key + 9);
-                if (11L + nameLength * 2L > keyLength)
+                long cnid = UdifInspector.u32(b, key + 2);
+                long startBlock = UdifInspector.u32(b, key + 6);
+                int nameLength = UdifInspector.u16(b, key + 10);
+                if (nameLength > 127 || 12L + nameLength * 2L > keyLength)
                     throw new IOException("Имя HFS attribute выходит за границы ключа.");
-                String attrName = new String(b, key + 11, nameLength * 2, StandardCharsets.UTF_16BE);
+                String attrName = new String(b, key + 12, nameLength * 2, StandardCharsets.UTF_16BE);
                 int data = key + keyLength;
                 if ((data & 1) != 0) data++;
                 if (data > end - 4) throw new IOException("Нет типа HFS attribute record.");
@@ -618,20 +618,21 @@ public final class HfsxExtractor {
                     .append("; startBlock=").append(startBlock)
                     .append("; recordType=0x").append(String.format(Locale.US,"%08X",type));
                 if (type==0x10L) {
-                    if (data>end-12) throw new IOException("Укороченная inline attribute запись.");
-                    long size=UdifInspector.u32(b,data+8);
-                    if (size>end-(data+12)) throw new IOException("Inline attribute выходит за запись.");
+                    if (data>end-16) throw new IOException("Укороченная inline attribute запись.");
+                    long size=UdifInspector.u32(b,data+12);
+                    if (size>end-(data+16)) throw new IOException("Inline attribute выходит за запись.");
                     line.append("; inlineSize=").append(size);
                     if ("com.apple.decmpfs".equals(attrName)) {
                         int n=(int)Math.min(size,16L);
-                        line.append("; header=").append(hexBytes(b,data+12,data+12+n));
-                        if (size>=16 && ascii(b,data+12,"fpmc")) {
+                        line.append("; header=").append(hexBytes(b,data+16,data+16+n));
+                        if (size>=16 && ascii(b,data+16,"fpmc")) {
                             line.append("; decmpfsMagic=fpmc; compressionType=")
-                                .append(UdifInspector.u32(b,data+16))
-                                .append("; uncompressedSize=").append(UdifInspector.u64(b,data+20));
+                                .append(UdifInspector.u32(b,data+20))
+                                .append("; uncompressedSize=").append(UdifInspector.u64(b,data+24));
                         } else line.append("; decmpfsMagic=NOT_FPMC");
                     }
                 } else if (type==0x20L) {
+                    if (data>end-88) throw new IOException("Укороченная attribute fork-data запись.");
                     Fork fork=parseFork(b,data+8);
                     line.append("; forkLogicalSize=").append(fork.logicalSize)
                         .append("; forkTotalBlocks=").append(fork.totalBlocks)
