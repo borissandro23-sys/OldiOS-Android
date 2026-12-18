@@ -46,6 +46,10 @@ The current extractor has known limits:
 
 The RootFS extraction and audit work is experimental. A successful extraction means the parsed data forks were written with the expected lengths; it does not mean that iOS can boot or that SpringBoard can run.
 
+### Compact HFSX extraction reports
+
+The extraction screen now returns a short summary by default: extracted file and folder counts, SHA-256 read-back result, bytes written, and the full-report filename. The detailed HFSX Catalog, Attributes B-tree, symlink, metadata, and hard-link audits are saved to `.oldios-full-extraction-report.txt` inside the extracted RootFS directory. Use **Copy full HFSX report** only when detailed diagnostics are needed. Re-running the full extraction is not required just to retrieve the report.
+
 ### Stage 4.4.1 — HFSX Attributes B-tree audit
 
 The extractor reads the Attributes Fork (special file CNID 8), resolves its extents through the Extents Overflow file, and audits attribute records for `launchd` (CNID 52564), `dyld` (CNID 51721), and `SpringBoard` (CNID 45110). The `com.apple.decmpfs` header's numeric fields are decoded as little-endian values. The audit also reads each target's Resource Fork descriptor from its Catalog File record and resolves its extents through the Extents Overflow file. It reports Resource Fork sizes and extents but does not yet extract or decompress the payload.
@@ -78,7 +82,7 @@ Stages describe project milestones, not guaranteed compatibility. Each stage mus
 
 ### Versioning
 
-- Current development version: **0.4.17**.
+- Current development version: **0.4.18**.
 - All development builds before the stable release use the **0.x.y** version series and are marked **Pre-release**.
 - Stage 4 development continues with patch releases such as 0.4.12 and later.
 - **1.0.0** is reserved for the stable release after Stage 9 acceptance criteria and end-to-end tests are met.

@@ -563,7 +563,22 @@ public final class HfsxExtractor {
             appendMetadataConsistencyAudit(report, catalog);
             appendRootFsStructureAudit(report, catalog, symlinkCount);
             appendHardLinkCandidateAudit(report, catalog, hardLinkAuditCount);
-            return report.toString();
+
+            File fullReportFile = new File(destination, ".oldios-full-extraction-report.txt");
+            writeReportFile(fullReportFile, report.toString());
+
+            StringBuilder summary = new StringBuilder("ИЗВЛЕЧЕНИЕ HFSX ЗАВЕРШЕНО\\n");
+            summary.append("Файлов: ").append(progress.completedFiles).append(" / ")
+                .append(catalog.files.size()).append('\\n')
+                .append("Папок: ").append(createdDirectories).append('\\n')
+                .append("SHA-256: ").append(integrity.files).append(" / ")
+                .append(catalog.files.size()).append(" файлов проверено\\n")
+                .append("Записано: ").append(formatBytes(progress.writtenBytes)).append('\\n')
+                .append("Attributes B-tree: аудит завершён\\n")
+                .append("Подробный отчёт сохранён: ")
+                .append(fullReportFile.getName()).append('\\n')
+                .append("Для повторного просмотра полный аудит запускать не нужно.");
+            return summary.toString();
         } catch (Exception e) {
             if (staging.exists()) deleteRecursively(staging);
             if (e instanceof IOException) throw e;
@@ -2023,6 +2038,14 @@ public final class HfsxExtractor {
         if (verifiedFiles != files.size())
             throw new IOException("Read-back integrity: проверены не все файлы.");
         return new IntegrityAudit(verifiedFiles, verifiedBytes);
+    }
+
+    private static void writeReportFile(File file, String content) throws IOException {
+        try (FileOutputStream output = new FileOutputStream(file)) {
+            output.write(content.getBytes(StandardCharsets.UTF_8));
+            output.flush();
+            output.getFD().sync();
+        }
     }
 
     private static String digestHex(byte[] digest) {

@@ -238,6 +238,7 @@ public class MainActivity extends Activity {
             button(actions, "Извлечь HFSX (файлы и папки)", v -> extractHfsxRootDmg());
             button(actions, "Остановить извлечение", v -> requestStopHfsxExtraction());
             button(actions, "Скопировать отчёт извлечения", v -> copyHfsxExtractionReport());
+            button(actions, "Скопировать полный отчёт HFSX", v -> copyFullHfsxExtractionReport());
             button(actions, "Проверить извлечённый RootFS", v -> runRootFsInspection());
             rootFsRows = new LinearLayout(this);
             rootFsRows.setOrientation(LinearLayout.VERTICAL);
@@ -997,6 +998,33 @@ public class MainActivity extends Activity {
         clipboard.setPrimaryClip(android.content.ClipData.newPlainText(
             "OldiOS-Android HFSX extraction", lastHfsxExtractionReport));
         android.widget.Toast.makeText(this, "Отчёт извлечения скопирован", android.widget.Toast.LENGTH_SHORT).show();
+    }
+
+    private void copyFullHfsxExtractionReport() {
+        File reportFile = new File(getFilesDir(),
+            "firmware/rootfs-extracted/.oldios-full-extraction-report.txt");
+        if (!reportFile.isFile()) {
+            android.widget.Toast.makeText(this, "Полный отчёт HFSX не найден", android.widget.Toast.LENGTH_SHORT).show();
+            return;
+        }
+        try (FileInputStream input = new FileInputStream(reportFile)) {
+            byte[] data = new byte[(int) Math.min(reportFile.length(), 8L * 1024 * 1024)];
+            int offset = 0;
+            while (offset < data.length) {
+                int count = input.read(data, offset, data.length - offset);
+                if (count < 0) break;
+                offset += count;
+            }
+            String fullReport = new String(data, 0, offset, java.nio.charset.StandardCharsets.UTF_8);
+            android.content.ClipboardManager clipboard =
+                (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+            clipboard.setPrimaryClip(android.content.ClipData.newPlainText(
+                "OldiOS-Android full HFSX report", fullReport));
+            android.widget.Toast.makeText(this, "Полный отчёт HFSX скопирован",
+                android.widget.Toast.LENGTH_SHORT).show();
+        } catch (Exception e) {
+            setStatus("Не удалось прочитать полный отчёт HFSX: " + e.getMessage());
+        }
     }
 
     private void runRootFsInspection() {
