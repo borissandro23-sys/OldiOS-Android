@@ -69,9 +69,9 @@ Stages describe project milestones, not guaranteed compatibility. Each stage mus
 
 ### Versioning
 
-- Current development version: **0.4.10**.
+- Current development version: **0.4.11**.
 - All development builds before the stable release use the **0.x.y** version series and are marked **Pre-release**.
-- Stage 4 development continues with patch releases such as 0.4.10 and later.
+- Stage 4 development continues with patch releases such as 0.4.11 and later.
 - **1.0.0** is reserved for the stable release after Stage 9 acceptance criteria and end-to-end tests are met.
 
 ## Build the Android APK
