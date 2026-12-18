@@ -596,14 +596,14 @@ public final class HfsxExtractor {
             @Override public void visit(byte[] b, int start, int end) throws Exception {
                 int keyLength = UdifInspector.u16(b, start);
                 int key = start + 2;
-                if (keyLength < 12 || keyLength > end - key)
+                if (keyLength < 11 || keyLength > end - key)
                     throw new IOException("Некорректный HFSPlusAttrKey.");
-                long cnid = UdifInspector.u32(b, key + 2);
-                long startBlock = UdifInspector.u32(b, key + 6);
-                int nameLength = UdifInspector.u16(b, key + 10);
-                if (12L + nameLength * 2L > keyLength)
+                long cnid = UdifInspector.u32(b, key + 1);
+                long startBlock = UdifInspector.u32(b, key + 5);
+                int nameLength = UdifInspector.u16(b, key + 9);
+                if (11L + nameLength * 2L > keyLength)
                     throw new IOException("Имя HFS attribute выходит за границы ключа.");
-                String attrName = new String(b, key + 12, nameLength * 2, StandardCharsets.UTF_16BE);
+                String attrName = new String(b, key + 11, nameLength * 2, StandardCharsets.UTF_16BE);
                 int data = key + keyLength;
                 if ((data & 1) != 0) data++;
                 if (data > end - 4) throw new IOException("Нет типа HFS attribute record.");
