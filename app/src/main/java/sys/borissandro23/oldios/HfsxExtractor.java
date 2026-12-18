@@ -659,14 +659,6 @@ public final class HfsxExtractor {
         return out.toString();
     }
 
-    private static String formatExtents(List<Extent> extents) {
-        StringBuilder out=new StringBuilder("[");
-        for(int i=0;i<extents.size();i++){
-            if(i>0)out.append(',');
-            Extent e=extents.get(i);out.append(e.startBlock).append(':').append(e.blockCount);
-        }
-        return out.append(']').toString();
-    }
 
     private static Catalog parseCatalog(byte[] tree) throws Exception {
         Catalog catalog = new Catalog();
