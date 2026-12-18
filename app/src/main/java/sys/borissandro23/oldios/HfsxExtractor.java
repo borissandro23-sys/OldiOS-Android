@@ -548,7 +548,7 @@ public final class HfsxExtractor {
                 .append("Каталог результата: ").append(destination.getAbsolutePath()).append('\n')
                 .append("Проверка записи: все data fork записаны с ожидаемой длиной.");
             appendCatalogTargetAudit(report, catalog);
-            appendSymlinkResolutionAudit(report, catalog, staging);
+            appendSymlinkResolutionAudit(report, catalog, destination);
             appendCatalogMissingTargetInvestigation(report, catalog);
             appendCatalogTargetNameAudit(report, catalog);
             appendCatalogRawRecordAudit(report, catalog);
