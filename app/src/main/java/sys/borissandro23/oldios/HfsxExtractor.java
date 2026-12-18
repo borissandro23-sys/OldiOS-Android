@@ -576,12 +576,12 @@ public final class HfsxExtractor {
     private static String inspectAttributes(VolumeReader reader, Fork attributesFork,
             Map<ExtentKey, List<Extent>> overflow, long blockSize, long volumeBlocks)
             throws Exception {
-        StringBuilder out = new StringBuilder("\\nHFSX ATTRIBUTES B-TREE AUDIT\\n");
+        StringBuilder out = new StringBuilder("\nHFSX ATTRIBUTES B-TREE AUDIT\n");
         out.append("Attributes Fork: logicalSize=").append(attributesFork.logicalSize)
             .append("; totalBlocks=").append(attributesFork.totalBlocks)
-            .append("; inlineExtents=").append(formatExtents(attributesFork.inlineExtents)).append('\\n');
+            .append("; inlineExtents=").append(formatExtents(attributesFork.inlineExtents)).append('\n');
         if (attributesFork.logicalSize == 0) {
-            out.append("Status: EMPTY_ATTRIBUTES_FORK\\n");
+            out.append("Status: EMPTY_ATTRIBUTES_FORK\n");
             return out.toString();
         }
         List<Extent> extents = resolveForkExtents(attributesFork, 8L, 0, overflow,
@@ -649,13 +649,13 @@ public final class HfsxExtractor {
                 }
             }
         });
-        out.append("B-tree records=").append(counts[0]).append("; target records=").append(counts[1]).append('\\n');
+        out.append("B-tree records=").append(counts[0]).append("; target records=").append(counts[1]).append('\n');
         for(int i=0;i<names.length;i++){
             out.append(names[i]).append(": ");
-            if(found[i]==null) out.append("NO_ATTRIBUTE_RECORDS\\n");
-            else {out.append('\\n');for(String line:found[i])out.append("  ").append(line).append('\\n');}
+            if(found[i]==null) out.append("NO_ATTRIBUTE_RECORDS\n");
+            else {out.append('\n');for(String line:found[i])out.append("  ").append(line).append('\n');}
         }
-        out.append("Metadata only: no Resource Fork extraction or decmpfs decompression.\\n");
+        out.append("Metadata only: no Resource Fork extraction or decmpfs decompression.\n");
         return out.toString();
     }
 
