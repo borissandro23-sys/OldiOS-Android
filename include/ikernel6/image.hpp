@@ -20,6 +20,8 @@ struct ImageLoadOptions {
     // ARMv6 apps can run on ARMv7 hardware, but their instruction set needs
     // separate runtime checks. Keep this explicit instead of silently accepting it.
     bool allow_armv6{true};
+    // Permit MH_DYLINKER for structural inspection only; execution remains MH_EXECUTE-only.
+    bool allow_dylinker_inspection{false};
 };
 
 enum class ImageErrorCode {
@@ -72,9 +74,9 @@ struct LoadedImage {
     bool requires_dyld{};
 };
 
-// Parses a 32-bit little-endian ARM Mach-O MH_EXECUTE image and builds a
-// validated segment map. This does not apply dyld rebases/binds and does not
-// execute guest instructions.
+// Parses a 32-bit little-endian ARM Mach-O image and builds a validated
+// segment map. MH_DYLINKER is opt-in and inspection-only. This does not apply
+// dyld rebases/binds and does not execute guest instructions.
 bool load_armv7_executable(const std::vector<std::uint8_t>& file,
                            LoadedImage& output,
                            ImageLoadError& error,
