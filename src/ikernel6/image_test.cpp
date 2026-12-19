@@ -203,6 +203,21 @@ int main() {
     assert(image.rebase_actions[0].segment_index == 0u);
     assert(image.rebase_actions[0].segment_offset == 0u);
 
+    // dyld segment indices follow LC_SEGMENT command order, not VM-address order.
+    // Move __TEXT above __DATA so address sorting would otherwise reverse them.
+    auto reordered_segments = with_dyld_info;
+    put32(reordered_segments, 28u + 24u, 0x4000u); // __TEXT vmaddr
+    put32(reordered_segments, 28u + 56u + 24u, 0x1000u); // __DATA vmaddr
+    constexpr std::size_t thread_pc_offset = 28u + 56u + 56u + 8u + 8u + 15u * 4u;
+    put32(reordered_segments, thread_pc_offset, 0x4000u);
+    assert(ikernel6::load_armv7_executable(reordered_segments, image, error));
+    assert(image.segments.size() == 2u);
+    assert(image.segments[0].name == "__TEXT");
+    assert(image.segments[1].name == "__DATA");
+    assert(image.rebase_actions.size() == 1u);
+    assert(image.rebase_actions[0].segment_index == 0u);
+    assert(image.rebase_actions[0].segment_offset == 0u);
+
     // Truncated ULEB128 and a target outside __TEXT are rejected.
     auto bad_rebase_uleb = with_dyld_info;
     bad_rebase_uleb[0x1000u] = 0x20u;
