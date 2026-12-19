@@ -126,6 +126,9 @@ bool load_armv7_executable(const std::vector<std::uint8_t>& file,
     const std::size_t commands_end = kMachHeaderSize + command_bytes;
     std::size_t position = kMachHeaderSize;
     std::size_t mapped_bytes = 0;
+    std::size_t thread_command_count = 0;
+    std::size_t unix_thread_command_count = 0;
+    std::string thread_state_summary;
 
     for (std::uint32_t index = 0; index < command_count; ++index) {
         if (!range_ok(position, 8u, commands_end)) {
@@ -192,6 +195,10 @@ bool load_armv7_executable(const std::vector<std::uint8_t>& file,
             }
             candidate.segments.push_back(std::move(segment));
         } else if (command == kLcThread || command == kLcUnixThread) {
+            ++thread_command_count;
+            if (command == kLcUnixThread) {
+                ++unix_thread_command_count;
+            }
             std::size_t state_position = position + 8u;
             const std::size_t command_end = position + command_size;
             while (state_position < command_end) {
@@ -201,6 +208,12 @@ bool load_armv7_executable(const std::vector<std::uint8_t>& file,
                 }
                 const std::uint32_t flavor = read_u32(file, state_position);
                 const std::uint32_t word_count = read_u32(file, state_position + 4u);
+                if (!thread_state_summary.empty()) {
+                    thread_state_summary += ", ";
+                }
+                thread_state_summary += (command == kLcUnixThread ? "LC_UNIXTHREAD" : "LC_THREAD");
+                thread_state_summary += "(flavor=" + std::to_string(flavor) +
+                    ", words=" + std::to_string(word_count) + ")";
                 const std::uint64_t state_bytes = static_cast<std::uint64_t>(word_count) * 4u;
                 state_position += 8u;
                 if (state_bytes > command_end - state_position) {
@@ -272,8 +285,12 @@ bool load_armv7_executable(const std::vector<std::uint8_t>& file,
                     "load commands do not consume sizeofcmds exactly");
     }
     if (!candidate.has_initial_context) {
-        return fail(output, error, ImageErrorCode::missing_thread_state,
-                    "no ARM_THREAD_STATE was found in LC_UNIXTHREAD or LC_THREAD");
+        std::string message = "no ARM_THREAD_STATE (flavor=1, at least 17 words) was found";
+        message += "; LC_THREAD commands=" + std::to_string(thread_command_count);
+        message += ", LC_UNIXTHREAD commands=" + std::to_string(unix_thread_command_count);
+        message += "; states: ";
+        message += thread_state_summary.empty() ? "none" : thread_state_summary;
+        return fail(output, error, ImageErrorCode::missing_thread_state, message.c_str());
     }
 
     std::sort(candidate.segments.begin(), candidate.segments.end(),
