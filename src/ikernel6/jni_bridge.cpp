@@ -99,6 +99,7 @@ Java_sys_borissandro23_oldios_NativeRuntime_inspectExecutableNative(
         ikernel6::LoadedImage image{};
         ikernel6::ImageLoadError error{};
         ikernel6::ImageLoadOptions options{};
+        options.allow_dylinker_inspection = true;
         if (!ikernel6::load_armv7_executable(bytes, image, error, options)) {
             return make_string(env, std::string("Mach-O отклонён: ") + error.message);
         }
@@ -110,8 +111,14 @@ Java_sys_borissandro23_oldios_NativeRuntime_inspectExecutableNative(
 
         std::ostringstream report;
         report << "✓ Mach-O принят загрузчиком ikernel-6\n"
-               << "Архитектура: " << arm_name(image.cpu_subtype) << "\n"
-               << "Точка входа: 0x" << std::hex << image.entry_address << std::dec << "\n"
+               << "Тип образа: " << (image.file_type == 7u ? "MH_DYLINKER (inspection-only)" : "MH_EXECUTE") << "\n"
+               << "Архитектура: " << arm_name(image.cpu_subtype) << "\n";
+        if (image.has_entry_point) {
+            report << "Точка входа: 0x" << std::hex << image.entry_address << std::dec << "\n";
+        } else {
+            report << "Точка входа: не задана (для проверки структуры не требуется)\n";
+        }
+        report
                << "Сегментов: " << image.segments.size() << "\n"
                << "Выделено виртуальной памяти: " << mapped_bytes / 1024u << " КБ\n"
                << "Зависимостей dylib: " << image.dependencies.size() << "\n"
@@ -132,8 +139,13 @@ Java_sys_borissandro23_oldios_NativeRuntime_inspectExecutableNative(
             }
         }
 
-        report << "\nНачальные ARM-регистры считаны из thread state. "
-               << "Код iOS не запускался. Для запуска нужны dyld, системные вызовы и Mach IPC.";
+        report << "\n";
+        if (image.has_initial_context) {
+            report << "Начальные ARM-регистры считаны из thread state. ";
+        } else {
+            report << "ARM thread state отсутствует; контекст не создавался. ";
+        }
+        report << "Код iOS не запускался. MH_DYLINKER пока проверяется только структурно.";
         return make_string(env, report.str());
     } catch (const std::exception& e) {
         return make_string(env, std::string("Ошибка ikernel-6: ") + e.what());
