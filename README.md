@@ -16,6 +16,10 @@ The app currently provides:
 
 The app does not flash or modify a physical iPhone. Firmware processing takes place in the app's private storage.
 
+## Runtime architecture roadmap
+
+A research plan comparing PortQuarry's ARMv7/Darwin runtime architecture with the current iOS 6.1.3 work is available in [docs/portquarry-runtime-roadmap.md](docs/portquarry-runtime-roadmap.md). This is a roadmap only; dyld execution, Darwin process services, and SpringBoard launch are not yet implemented.
+
 ## iOS 6.1.3 RootFS extraction
 
 The current extraction work targets the decrypted root filesystem image `048-2613-005.decrypted.dmg`.
