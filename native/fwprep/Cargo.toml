@@ -1,0 +1,18 @@
+[package]
+name = "oldios-fwprep"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+name = "oldios_fwprep"
+path = "src/lib.rs"
+
+[dependencies]
+aes = "0.8.4"
+hmac = "0.12.1"
+sha1 = "0.10.6"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
