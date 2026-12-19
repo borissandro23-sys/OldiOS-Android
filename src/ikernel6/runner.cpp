@@ -184,6 +184,7 @@ RunResult run_image(const LoadedImage& image, const RunOptions& options) {
         return machine.result;
     };
 
+    if (image.file_type != 2u) return fail("only MH_EXECUTE images can run in the process runner");
     if (!image.has_initial_context) return fail("image has no initial thread state");
     if (options.max_instructions == 0) return fail("instruction limit must be greater than zero");
     if (uc_open(UC_ARCH_ARM, UC_MODE_ARM, &machine.uc) != UC_ERR_OK) {
