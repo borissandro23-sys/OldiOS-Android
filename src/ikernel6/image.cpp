@@ -372,6 +372,9 @@ bool decode_bind_stream(const std::vector<std::uint8_t>& file,
                     return true;
                 }
                 reset_state();
+                if (position == end) {
+                    return true;
+                }
                 break;
             case kSetOrdinalImmediate:
                 ordinal = immediate;
