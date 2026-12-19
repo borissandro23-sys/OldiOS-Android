@@ -120,6 +120,20 @@ int main() {
     assert(image.entry_address == 0x1000u);
     assert(image.main_stack_size == 0x4000u);
 
+    // MH_DYLINKER is rejected by default and accepted only for structural inspection.
+    auto dyld = file;
+    put32(dyld, 12u, 7u); // MH_DYLINKER
+    put32(dyld, 16u, 2u); // two segment commands; no thread state
+    put32(dyld, 20u, 56u + 56u);
+    assert(!ikernel6::load_armv7_executable(dyld, image, error));
+    assert(error.code == ikernel6::ImageErrorCode::unsupported_file_type);
+    ikernel6::ImageLoadOptions inspect_options{};
+    inspect_options.allow_dylinker_inspection = true;
+    assert(ikernel6::load_armv7_executable(dyld, image, error, inspect_options));
+    assert(image.file_type == 7u);
+    assert(!image.has_initial_context && !image.has_entry_point);
+    assert(image.segments.size() == 2u);
+
     // Unsupported thread-state flavors must be reported, not accepted as an entry point.
     auto unsupported_state = file;
     put32(unsupported_state, 28u + 56u + 56u + 8u, 7u);
