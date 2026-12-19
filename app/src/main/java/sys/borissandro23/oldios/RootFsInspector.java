@@ -229,7 +229,7 @@ public final class RootFsInspector {
             report.append("SHA-256: ").append(sharedCache.sha256).append('\n');
         }
         if (!sharedCache.error.isEmpty()) report.append("Ошибка: ").append(sharedCache.error).append('\n');
-        report.append(libSystemCacheImageAudit).append('\\n');
+        report.append(libSystemCacheImageAudit).append('\n');
         report.append("HFS SYMBOLIC LINK AUDIT").append('\n');
         report.append("Всего в manifest: ").append(counts.symlinks)
             .append("; системных проверено: ").append(linkAudit.relevant)
