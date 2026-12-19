@@ -699,9 +699,15 @@ bool load_armv7_executable(const std::vector<std::uint8_t>& file,
                     "load commands do not consume sizeofcmds exactly");
     }
     if (!decode_rebase_stream(file, candidate.dyld_info.rebase,
-                              candidate.segments, candidate.rebase_actions)) {
+                              candidate.segments, candidate.rebase_actions) ||
+        !decode_bind_stream(file, candidate.dyld_info.bind, candidate.segments,
+                            candidate.bind_actions, false) ||
+        !decode_bind_stream(file, candidate.dyld_info.weak_bind, candidate.segments,
+                            candidate.weak_bind_actions, false) ||
+        !decode_bind_stream(file, candidate.dyld_info.lazy_bind, candidate.segments,
+                            candidate.lazy_bind_actions, true)) {
         return fail(output, error, ImageErrorCode::invalid_load_command,
-                    "dyld rebase opcode stream is malformed or references an invalid segment range");
+                    "dyld rebase or bind opcode stream is malformed or references an invalid segment range");
     }
     candidate.thread_command_count = thread_command_count;
     candidate.unix_thread_command_count = unix_thread_command_count;
