@@ -48,18 +48,18 @@ bool range_ok(std::size_t offset, std::size_t length, std::size_t total) noexcep
     return offset <= total && length <= total - offset;
 }
 
-std::uint64_t read_u64(const std::vector<std::uint8_t>& bytes,
-                       std::size_t offset) noexcept {
-    return static_cast<std::uint64_t>(read_u32(bytes, offset)) |
-           (static_cast<std::uint64_t>(read_u32(bytes, offset + 4u)) << 32u);
-}
-
 std::uint32_t read_u32(const std::vector<std::uint8_t>& bytes,
                        std::size_t offset) noexcept {
     return static_cast<std::uint32_t>(bytes[offset]) |
            (static_cast<std::uint32_t>(bytes[offset + 1]) << 8u) |
            (static_cast<std::uint32_t>(bytes[offset + 2]) << 16u) |
            (static_cast<std::uint32_t>(bytes[offset + 3]) << 24u);
+}
+
+std::uint64_t read_u64(const std::vector<std::uint8_t>& bytes,
+                       std::size_t offset) noexcept {
+    return static_cast<std::uint64_t>(read_u32(bytes, offset)) |
+           (static_cast<std::uint64_t>(read_u32(bytes, offset + 4u)) << 32u);
 }
 
 std::string read_fixed_name(const std::vector<std::uint8_t>& bytes,
