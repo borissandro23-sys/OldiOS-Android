@@ -185,6 +185,8 @@ bool load_armv7_executable(const std::vector<std::uint8_t>& file,
             }
             main_entryoff = read_u64(file, position + 8u);
             candidate.main_stack_size = read_u64(file, position + 16u);
+            candidate.has_lc_main = true;
+            candidate.main_entryoff = main_entryoff;
             has_lc_main = true;
         } else if (command == kLcSegment) {
             if (command_size < kSegmentCommandSize) {
@@ -264,6 +266,10 @@ bool load_armv7_executable(const std::vector<std::uint8_t>& file,
                                 "thread-state data extends beyond its load command");
                 }
 
+                ThreadStateInfo state_info{};
+                state_info.command = command;
+                state_info.flavor = flavor;
+                state_info.word_count = word_count;
                 if (flavor == kArmThreadState) {
                     if (word_count < kArmThreadStateWords || candidate.has_initial_context) {
                         return fail(output, error, ImageErrorCode::invalid_load_command,
@@ -278,7 +284,9 @@ bool load_armv7_executable(const std::vector<std::uint8_t>& file,
                     candidate.entry_address = candidate.initial_context.reg(15);
                     candidate.has_initial_context = true;
                     candidate.has_entry_point = true;
+                    state_info.is_arm_thread_state = true;
                 }
+                candidate.thread_states.push_back(state_info);
                 state_position += static_cast<std::size_t>(state_bytes);
             }
         } else if (command == kLcLoadDylib || command == kLcLoadWeakDylib) {
@@ -328,6 +336,8 @@ bool load_armv7_executable(const std::vector<std::uint8_t>& file,
         return fail(output, error, ImageErrorCode::invalid_load_command,
                     "load commands do not consume sizeofcmds exactly");
     }
+    candidate.thread_command_count = thread_command_count;
+    candidate.unix_thread_command_count = unix_thread_command_count;
     if (!candidate.has_initial_context && has_lc_main) {
         bool translated = false;
         for (const auto& segment : candidate.segments) {
