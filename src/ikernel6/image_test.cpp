@@ -231,6 +231,74 @@ int main() {
     assert(image.rebase_actions[2].segment_offset == 12u);
     assert(image.rebase_actions[3].segment_offset == 16u);
 
+    // Decode normal, weak and lazy dyld bind streams without resolving symbols.
+    auto with_bind_streams = with_dyld_info;
+    with_bind_streams.resize(0x1080u, 0u);
+    put32(with_bind_streams, 28u + 36u, 0x80u); // __TEXT filesize
+    put32(with_bind_streams, dyld_command + 12u, 0u); // no rebase stream
+    const std::uint8_t bind_program[] = {
+        0x41u, 'f', 'o', 'o', 0x00u, // SET_SYMBOL(foo, weak-import flag)
+        0x51u,                       // SET_TYPE(pointer)
+        0x11u,                       // SET_DYLIB_ORDINAL_IMM(1)
+        0x61u, 0x7fu,                // SET_ADDEND(-1), SLEB128
+        0x70u, 0x00u,                // SET_SEGMENT_AND_OFFSET(0, 0)
+        0x90u,                       // DO_BIND -> 0
+        0x80u, 0x04u,                // ADD_ADDR_ULEB(4) -> 8
+        0xa0u, 0x04u,                // DO_BIND_ADD_ADDR_ULEB(4) -> 8
+        0xb1u,                       // DO_BIND_ADD_ADDR_IMM_SCALED(1) -> 16
+        0xc0u, 0x02u, 0x00u,         // DO_BIND_ULEB_TIMES_SKIPPING_ULEB(2, 0)
+        0x00u                        // DONE
+    };
+    constexpr std::size_t bind_offset = 0x1020u;
+    for (std::size_t i = 0; i < sizeof(bind_program); ++i) {
+        with_bind_streams[bind_offset + i] = bind_program[i];
+    }
+    const std::uint8_t weak_bind_program[] = {
+        0x4fu, 'b', 'a', 'r', 0x00u, // SET_SYMBOL(bar)
+        0x3fu,                       // SET_DYLIB_SPECIAL_IMM(-1)
+        0x70u, 0x00u,                // SET_SEGMENT_AND_OFFSET(0, 0)
+        0x90u, 0x00u                 // DO_BIND, DONE
+    };
+    constexpr std::size_t weak_bind_offset = 0x1040u;
+    for (std::size_t i = 0; i < sizeof(weak_bind_program); ++i) {
+        with_bind_streams[weak_bind_offset + i] = weak_bind_program[i];
+    }
+    const std::uint8_t lazy_bind_program[] = {
+        0x40u, 'b', 'a', 'z', 0x00u, // first lazy entry
+        0x70u, 0x00u, 0x90u, 0x00u,
+        0x40u, 'q', 'u', 'x', 0x00u, // second lazy entry after DONE reset
+        0x70u, 0x04u, 0x90u, 0x00u
+    };
+    constexpr std::size_t lazy_bind_offset = 0x1060u;
+    for (std::size_t i = 0; i < sizeof(lazy_bind_program); ++i) {
+        with_bind_streams[lazy_bind_offset + i] = lazy_bind_program[i];
+    }
+    put32(with_bind_streams, dyld_command + 16u, bind_offset);
+    put32(with_bind_streams, dyld_command + 20u, sizeof(bind_program));
+    put32(with_bind_streams, dyld_command + 24u, weak_bind_offset);
+    put32(with_bind_streams, dyld_command + 28u, sizeof(weak_bind_program));
+    put32(with_bind_streams, dyld_command + 32u, lazy_bind_offset);
+    put32(with_bind_streams, dyld_command + 36u, sizeof(lazy_bind_program));
+    assert(ikernel6::load_armv7_executable(with_bind_streams, image, error));
+    assert(image.bind_actions.size() == 5u);
+    assert(image.bind_actions[0].symbol_name == "foo");
+    assert(image.bind_actions[0].symbol_flags == 1u);
+    assert(image.bind_actions[0].dylib_ordinal == 1);
+    assert(image.bind_actions[0].addend == -1);
+    assert(image.bind_actions[0].segment_offset == 0u);
+    assert(image.bind_actions[1].segment_offset == 8u);
+    assert(image.bind_actions[2].segment_offset == 16u);
+    assert(image.bind_actions[3].segment_offset == 24u);
+    assert(image.bind_actions[4].segment_offset == 28u);
+    assert(image.weak_bind_actions.size() == 1u);
+    assert(image.weak_bind_actions[0].symbol_name == "bar");
+    assert(image.weak_bind_actions[0].dylib_ordinal == -1);
+    assert(image.lazy_bind_actions.size() == 2u);
+    assert(image.lazy_bind_actions[0].symbol_name == "baz");
+    assert(image.lazy_bind_actions[0].segment_offset == 0u);
+    assert(image.lazy_bind_actions[1].symbol_name == "qux");
+    assert(image.lazy_bind_actions[1].segment_offset == 4u);
+
     // dyld segment indices follow LC_SEGMENT command order, not VM-address order.
     // Move __TEXT above __DATA so address sorting would otherwise reverse them.
     auto reordered_segments = with_dyld_info;
