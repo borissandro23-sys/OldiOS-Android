@@ -109,6 +109,148 @@ bool segment_contains(const LoadedSegment& segment,
     return end >= relative && end <= segment.vm_size;
 }
 
+bool read_uleb128(const std::vector<std::uint8_t>& bytes,
+                  std::size_t end,
+                  std::size_t& position,
+                  std::uint64_t& value) noexcept {
+    value = 0;
+    unsigned shift = 0;
+    for (unsigned count = 0; count < 10u; ++count) {
+        if (position >= end) {
+            return false;
+        }
+        const std::uint8_t byte = bytes[position++];
+        const std::uint64_t payload = byte & 0x7fu;
+        if (shift == 63u && payload > 1u) {
+            return false;
+        }
+        if (shift > 63u && payload != 0u) {
+            return false;
+        }
+        value |= payload << shift;
+        if ((byte & 0x80u) == 0) {
+            return true;
+        }
+        shift += 7u;
+    }
+    return false;
+}
+
+bool decode_rebase_stream(const std::vector<std::uint8_t>& file,
+                          const DyldDataRange& range,
+                          const std::vector<LoadedSegment>& segments,
+                          std::vector<DyldRebaseAction>& actions) {
+    constexpr std::size_t kMaxRebaseActions = 1000000u;
+    constexpr std::uint8_t kOpcodeMask = 0xf0u;
+    constexpr std::uint8_t kImmediateMask = 0x0fu;
+    constexpr std::uint8_t kDone = 0x00u;
+    constexpr std::uint8_t kSetType = 0x10u;
+    constexpr std::uint8_t kSetSegmentAndOffset = 0x20u;
+    constexpr std::uint8_t kAddAddress = 0x30u;
+    constexpr std::uint8_t kAddAddressScaled = 0x40u;
+    constexpr std::uint8_t kDoRebaseImmediate = 0x50u;
+    constexpr std::uint8_t kDoRebaseUleb = 0x60u;
+    constexpr std::uint8_t kDoRebaseAddAddress = 0x70u;
+    constexpr std::uint8_t kDoRebaseUlebSkipping = 0x80u;
+
+    if (range.size == 0u) {
+        return true;
+    }
+    std::size_t position = range.file_offset;
+    const std::size_t end = position + range.size;
+    std::uint8_t type = 0;
+    std::uint64_t segment_index = 0;
+    std::uint64_t segment_offset = 0;
+    bool segment_is_set = false;
+
+    const auto read_uleb = [&](std::uint64_t& value) mutable {
+        return read_uleb128(file, end, position, value);
+    };
+    const auto emit = [&]() mutable {
+        if (!segment_is_set || segment_index >= segments.size() ||
+            type < 1u || type > 3u || actions.size() >= kMaxRebaseActions) {
+            return false;
+        }
+        const auto& segment = segments[static_cast<std::size_t>(segment_index)];
+        constexpr std::uint64_t width = 4u;
+        if (segment_offset > segment.vm_size ||
+            width > static_cast<std::uint64_t>(segment.vm_size) - segment_offset ||
+            segment_offset > std::numeric_limits<std::uint32_t>::max()) {
+            return false;
+        }
+        actions.push_back(DyldRebaseAction{
+            static_cast<DyldRebaseType>(type),
+            static_cast<std::uint32_t>(segment_index),
+            static_cast<std::uint32_t>(segment_offset)
+        });
+        return true;
+    };
+    const auto add_offset = [&](std::uint64_t amount) mutable {
+        if (amount > std::numeric_limits<std::uint64_t>::max() - segment_offset) {
+            return false;
+        }
+        segment_offset += amount;
+        return true;
+    };
+
+    while (position < end) {
+        const std::uint8_t byte = file[position++];
+        const std::uint8_t opcode = byte & kOpcodeMask;
+        const std::uint8_t immediate = byte & kImmediateMask;
+        std::uint64_t operand = 0;
+        switch (opcode) {
+            case kDone:
+                return true;
+            case kSetType:
+                if (immediate < 1u || immediate > 3u) return false;
+                type = immediate;
+                break;
+            case kSetSegmentAndOffset:
+                if (immediate >= segments.size() || !read_uleb(operand)) return false;
+                segment_index = immediate;
+                segment_offset = operand;
+                segment_is_set = true;
+                break;
+            case kAddAddress:
+                if (!read_uleb(operand) || !add_offset(operand)) return false;
+                break;
+            case kAddAddressScaled:
+                if (!add_offset(static_cast<std::uint64_t>(immediate) * 4u)) return false;
+                break;
+            case kDoRebaseImmediate:
+                for (std::uint8_t i = 0; i < immediate; ++i) {
+                    if (!emit() || !add_offset(4u)) return false;
+                }
+                break;
+            case kDoRebaseUleb:
+                if (!read_uleb(operand) || operand > kMaxRebaseActions - actions.size()) return false;
+                for (std::uint64_t i = 0; i < operand; ++i) {
+                    if (!emit() || !add_offset(4u)) return false;
+                }
+                break;
+            case kDoRebaseAddAddress:
+                if (!emit() || !read_uleb(operand) ||
+                    operand > std::numeric_limits<std::uint64_t>::max() - 4u ||
+                    !add_offset(4u + operand)) return false;
+                break;
+            case kDoRebaseUlebSkipping: {
+                std::uint64_t count = 0;
+                std::uint64_t skip = 0;
+                if (!read_uleb(count) || !read_uleb(skip) ||
+                    count > kMaxRebaseActions - actions.size() ||
+                    skip > std::numeric_limits<std::uint64_t>::max() - 4u) return false;
+                for (std::uint64_t i = 0; i < count; ++i) {
+                    if (!emit() || !add_offset(4u + skip)) return false;
+                }
+                break;
+            }
+            default:
+                return false;
+        }
+    }
+    return false; // A non-empty stream must terminate with REBASE_OPCODE_DONE.
+}
+
 } // namespace
 
 bool load_armv7_executable(const std::vector<std::uint8_t>& file,
@@ -355,6 +497,11 @@ bool load_armv7_executable(const std::vector<std::uint8_t>& file,
     if (position != commands_end) {
         return fail(output, error, ImageErrorCode::invalid_load_command,
                     "load commands do not consume sizeofcmds exactly");
+    }
+    if (!decode_rebase_stream(file, candidate.dyld_info.rebase,
+                              candidate.segments, candidate.rebase_actions)) {
+        return fail(output, error, ImageErrorCode::invalid_load_command,
+                    "dyld rebase opcode stream is malformed or references an invalid segment range");
     }
     candidate.thread_command_count = thread_command_count;
     candidate.unix_thread_command_count = unix_thread_command_count;
