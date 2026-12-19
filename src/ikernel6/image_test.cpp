@@ -104,6 +104,22 @@ int main() {
     assert(ikernel6::load_armv7_executable(lc_thread, image, error));
     assert(image.has_initial_context && image.entry_address == 0x1000u);
 
+    // LC_MAIN stores a file offset, not an ARM register context.
+    auto lc_main = file;
+    constexpr std::size_t main_command = 28u + 56u + 56u;
+    put32(lc_main, 16u, 3u);
+    put32(lc_main, 20u, 56u + 56u + 24u);
+    put32(lc_main, main_command, 0x80000028u);
+    put32(lc_main, main_command + 4u, 24u);
+    put32(lc_main, main_command + 8u, 0x1000u);
+    put32(lc_main, main_command + 12u, 0u);
+    put32(lc_main, main_command + 16u, 0x4000u);
+    put32(lc_main, main_command + 20u, 0u);
+    assert(ikernel6::load_armv7_executable(lc_main, image, error));
+    assert(image.has_entry_point && !image.has_initial_context);
+    assert(image.entry_address == 0x1000u);
+    assert(image.main_stack_size == 0x4000u);
+
     // Unsupported thread-state flavors must be reported, not accepted as an entry point.
     auto unsupported_state = file;
     put32(unsupported_state, 28u + 56u + 56u + 8u, 7u);
