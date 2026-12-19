@@ -73,6 +73,19 @@ struct DylibDependency {
     bool weak{};
 };
 
+struct DyldDataRange {
+    std::uint32_t file_offset{};
+    std::uint32_t size{};
+};
+
+struct DyldInfoRanges {
+    DyldDataRange rebase;
+    DyldDataRange bind;
+    DyldDataRange weak_bind;
+    DyldDataRange lazy_bind;
+    DyldDataRange export_trie;
+};
+
 struct LoadedImage {
     std::size_t thread_command_count{};
     std::size_t unix_thread_command_count{};
@@ -92,6 +105,7 @@ struct LoadedImage {
     bool has_entry_point{};
     std::uint64_t main_stack_size{};
     bool has_dyld_info{};
+    DyldInfoRanges dyld_info{};
     bool requires_dyld{};
 };
 
