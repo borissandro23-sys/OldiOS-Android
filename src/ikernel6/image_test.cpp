@@ -136,20 +136,26 @@ int main() {
 
     // Dylib load commands retain install names, versions and weak-link metadata.
     auto with_dylib = file;
-    constexpr std::size_t dylib_command_size = 24u + 24u;
-    const std::size_t dylib_command = with_dylib.size();
-    with_dylib.resize(dylib_command + dylib_command_size, 0u);
+    const char dylib_name[] = "/usr/lib/libSystem.B.dylib";
+    constexpr std::size_t dylib_command = 28u + command_bytes;
+    constexpr std::size_t dylib_name_offset = 24u;
+    const std::size_t dylib_command_size =
+        (dylib_name_offset + sizeof(dylib_name) + 3u) & ~std::size_t{3u};
+    with_dylib.insert(with_dylib.begin() + static_cast<std::ptrdiff_t>(dylib_command),
+                      dylib_command_size, 0u);
     put32(with_dylib, 16u, 4u);
-    put32(with_dylib, 20u, static_cast<std::uint32_t>(command_bytes + dylib_command_size));
+    put32(with_dylib, 20u,
+          static_cast<std::uint32_t>(command_bytes + dylib_command_size));
     put32(with_dylib, dylib_command, 0x80000018u); // LC_LOAD_WEAK_DYLIB
-    put32(with_dylib, dylib_command + 4u, dylib_command_size);
-    put32(with_dylib, dylib_command + 8u, 24u);
+    put32(with_dylib, dylib_command + 4u,
+          static_cast<std::uint32_t>(dylib_command_size));
+    put32(with_dylib, dylib_command + 8u, dylib_name_offset);
     put32(with_dylib, dylib_command + 12u, 123u);
     put32(with_dylib, dylib_command + 16u, 0x00010002u);
     put32(with_dylib, dylib_command + 20u, 0x00010000u);
-    const char dylib_name[] = "/usr/lib/libSystem.B.dylib";
     for (std::size_t i = 0; i < sizeof(dylib_name); ++i) {
-        with_dylib[dylib_command + 24u + i] = static_cast<std::uint8_t>(dylib_name[i]);
+        with_dylib[dylib_command + dylib_name_offset + i] =
+            static_cast<std::uint8_t>(dylib_name[i]);
     }
     assert(ikernel6::load_armv7_executable(with_dylib, image, error));
     assert(image.dependencies.size() == 1u);
