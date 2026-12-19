@@ -168,6 +168,31 @@ int main() {
     assert(image.dylib_dependencies[0].current_version == 0x00010002u);
     assert(image.dylib_dependencies[0].compatibility_version == 0x00010000u);
 
+    // LC_DYLD_INFO records all five bounded metadata ranges without applying them.
+    auto with_dyld_info = file;
+    constexpr std::size_t dyld_command = 28u + 56u + 56u + 8u + 8u + 17u * 4u;
+    constexpr std::size_t dyld_command_size = 48u;
+    with_dyld_info.insert(
+        with_dyld_info.begin() + static_cast<std::ptrdiff_t>(dyld_command),
+        dyld_command_size, 0u);
+    put32(with_dyld_info, 16u, 4u);
+    put32(with_dyld_info, 20u,
+          static_cast<std::uint32_t>(56u + 56u + 8u + 8u + 17u * 4u + dyld_command_size));
+    put32(with_dyld_info, dyld_command, 0x80000022u); // LC_DYLD_INFO_ONLY
+    put32(with_dyld_info, dyld_command + 4u, dyld_command_size);
+    for (std::size_t field = 0; field < 5u; ++field) {
+        put32(with_dyld_info, dyld_command + 8u + field * 8u, 0x1000u);
+        put32(with_dyld_info, dyld_command + 12u + field * 8u, 1u);
+    }
+    assert(ikernel6::load_armv7_executable(with_dyld_info, image, error));
+    assert(image.has_dyld_info);
+    assert(image.dyld_info.rebase.file_offset == 0x1000u);
+    assert(image.dyld_info.rebase.size == 1u);
+    assert(image.dyld_info.bind.file_offset == 0x1000u);
+    assert(image.dyld_info.weak_bind.size == 1u);
+    assert(image.dyld_info.lazy_bind.size == 1u);
+    assert(image.dyld_info.export_trie.size == 1u);
+
     // MH_DYLINKER is rejected by default and accepted only for structural inspection.
     auto dyld = file;
     put32(dyld, 12u, 7u); // MH_DYLINKER
