@@ -126,6 +126,7 @@ Java_sys_borissandro23_oldios_NativeRuntime_inspectExecutableNative(
 
         for (const auto& segment : image.segments) {
             report << segment.name << "  0x" << std::hex << segment.vm_address
+                   << "  vmsize=0x" << segment.vm_size
                    << "  " << protection_name(segment.initial_protection)
                    << std::dec << "  " << (segment.mapped ? "mapped" : "reserved")
                    << "\n";
@@ -140,9 +141,35 @@ Java_sys_borissandro23_oldios_NativeRuntime_inspectExecutableNative(
 
         report << "\n";
         if (image.has_initial_context) {
-            report << "Начальные ARM-регистры считаны из thread state. ";
+            report << "Начальные ARM-регистры считаны из thread state.\n";
+            if (image.file_type == 7u) {
+                const std::uint32_t pc = image.initial_context.reg(15);
+                const std::uint32_t lookup_pc = image.initial_context.thumb_state()
+                    ? (pc & ~1u) : pc;
+                report << "ARM_THREAD_STATE PC: 0x" << std::hex << pc << std::dec << "\n"
+                       << "PC совпадает с точкой входа: "
+                       << (pc == image.entry_address ? "да" : "нет") << "\n";
+                bool text_found = false;
+                bool pc_in_text = false;
+                for (const auto& segment : image.segments) {
+                    if (segment.name != "__TEXT") continue;
+                    text_found = true;
+                    const std::uint64_t text_end =
+                        static_cast<std::uint64_t>(segment.vm_address) + segment.vm_size;
+                    pc_in_text = segment.mapped &&
+                        (segment.initial_protection & ikernel6::kVmProtExecute) != 0 &&
+                        lookup_pc >= segment.vm_address &&
+                        static_cast<std::uint64_t>(lookup_pc) < text_end;
+                    report << "__TEXT: [0x" << std::hex << segment.vm_address
+                           << ", 0x" << text_end << "), vmsize=0x"
+                           << segment.vm_size << std::dec << "\n";
+                    break;
+                }
+                report << "PC внутри исполняемого __TEXT: "
+                       << (text_found && pc_in_text ? "да" : "нет") << "\n";
+            }
         } else {
-            report << "ARM thread state отсутствует; контекст не создавался. ";
+            report << "ARM thread state отсутствует; контекст не создавался.\n";
         }
         report << "Код iOS не запускался. ";
         if (image.file_type == 7u) {
