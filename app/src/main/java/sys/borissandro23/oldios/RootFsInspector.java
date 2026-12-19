@@ -109,6 +109,8 @@ public final class RootFsInspector {
         Map<String, String> hfsLinks = readHfsLinks(canonicalRoot, counts);
         scan(canonicalRoot, canonicalRoot, canonicalRoot, counts);
         SharedCacheAudit sharedCache = inspectDyldSharedCache(canonicalRoot);
+        String libSystemCacheImageAudit = DyldSharedCacheImageInspector.inspect(
+            sharedCache.file, "/usr/lib/libSystem.B.dylib");
         LinkAudit linkAudit = auditHfsLinks(canonicalRoot, hfsLinks, sharedCache);
 
         List<Check> checks = new ArrayList<>();
@@ -227,6 +229,7 @@ public final class RootFsInspector {
             report.append("SHA-256: ").append(sharedCache.sha256).append('\n');
         }
         if (!sharedCache.error.isEmpty()) report.append("Ошибка: ").append(sharedCache.error).append('\n');
+        report.append(libSystemCacheImageAudit).append('\\n');
         report.append("HFS SYMBOLIC LINK AUDIT").append('\n');
         report.append("Всего в manifest: ").append(counts.symlinks)
             .append("; системных проверено: ").append(linkAudit.relevant)
