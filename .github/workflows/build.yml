@@ -25,6 +25,14 @@ jobs:
           echo "name=$VERSION" >> "$GITHUB_OUTPUT"
           echo "tag=v$VERSION" >> "$GITHUB_OUTPUT"
 
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+
+      - name: Run Rust firmware-prep tests
+        run: cargo test --manifest-path native/fwprep/Cargo.toml
+
       - name: Verify native build tools
         run: |
           cmake --version
