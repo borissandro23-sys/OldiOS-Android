@@ -288,7 +288,8 @@ bool decode_bind_stream(const std::vector<std::uint8_t>& file,
                         const std::vector<LoadedSegment>& segments,
                         std::vector<DyldBindAction>& actions,
                         bool lazy_stream) {
-    constexpr std::size_t kMaxBindActions = 250000u;
+    constexpr std::size_t kMaxBindActions = 65536u;
+    constexpr std::size_t kMaxSymbolNameBytes = 1024u;
     constexpr std::uint8_t kOpcodeMask = 0xf0u;
     constexpr std::uint8_t kImmediateMask = 0x0fu;
     constexpr std::uint8_t kDone = 0x00u;
@@ -396,7 +397,8 @@ bool decode_bind_stream(const std::vector<std::uint8_t>& file,
                 while (position < end && file[position] != 0u) {
                     ++position;
                 }
-                if (position == end || position == name_start) {
+                if (position == end || position == name_start ||
+                    position - name_start > kMaxSymbolNameBytes) {
                     return false;
                 }
                 symbol_name.assign(
