@@ -309,8 +309,16 @@ bool load_armv7_executable(const std::vector<std::uint8_t>& file,
                 return fail(output, error, ImageErrorCode::invalid_load_command,
                             "dylib path is empty or not NUL-terminated");
             }
-            candidate.dependencies.emplace_back(
+            const std::string install_name(
                 reinterpret_cast<const char*>(file.data() + name_start), name_end - name_start);
+            candidate.dependencies.push_back(install_name);
+            candidate.dylib_dependencies.push_back(DylibDependency{
+                install_name,
+                read_u32(file, position + 12u),
+                read_u32(file, position + 16u),
+                read_u32(file, position + 20u),
+                command == kLcLoadWeakDylib
+            });
         } else if (command == kLcDyldInfo || command == kLcDyldInfoOnly) {
             if (command_size < kDyldInfoCommandSize) {
                 return fail(output, error, ImageErrorCode::invalid_load_command,
