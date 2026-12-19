@@ -15,6 +15,7 @@ constexpr std::uint32_t kMhExecute = 2u;
 constexpr std::uint32_t kLcSegment = 0x1u;
 constexpr std::uint32_t kLcThread = 0x4u;
 constexpr std::uint32_t kLcUnixThread = 0x5u;
+constexpr std::uint32_t kLcMain = 0x80000028u;
 constexpr std::uint32_t kLcLoadDylib = 0xcu;
 constexpr std::uint32_t kLcLoadWeakDylib = 0x80000018u;
 constexpr std::uint32_t kLcDyldInfo = 0x22u;
@@ -45,6 +46,12 @@ const char* load_command_name(std::uint32_t command) noexcept {
 
 bool range_ok(std::size_t offset, std::size_t length, std::size_t total) noexcept {
     return offset <= total && length <= total - offset;
+}
+
+std::uint64_t read_u64(const std::vector<std::uint8_t>& bytes,
+                       std::size_t offset) noexcept {
+    return static_cast<std::uint64_t>(read_u32(bytes, offset)) |
+           (static_cast<std::uint64_t>(read_u32(bytes, offset + 4u)) << 32u);
 }
 
 std::uint32_t read_u32(const std::vector<std::uint8_t>& bytes,
@@ -146,6 +153,8 @@ bool load_armv7_executable(const std::vector<std::uint8_t>& file,
     std::size_t mapped_bytes = 0;
     std::size_t thread_command_count = 0;
     std::size_t unix_thread_command_count = 0;
+    bool has_lc_main = false;
+    std::uint64_t main_entryoff = 0;
     std::string thread_state_summary;
     std::ostringstream load_command_summary;
 
@@ -165,7 +174,15 @@ bool load_armv7_executable(const std::vector<std::uint8_t>& file,
                         "load-command size exceeds the command area");
         }
 
-        if (command == kLcSegment) {
+        if (command == kLcMain) {
+            if (command_size < 24u || has_lc_main) {
+                return fail(output, error, ImageErrorCode::invalid_load_command,
+                            "LC_MAIN is too short or duplicated");
+            }
+            main_entryoff = read_u64(file, position + 8u);
+            candidate.main_stack_size = read_u64(file, position + 16u);
+            has_lc_main = true;
+        } else if (command == kLcSegment) {
             if (command_size < kSegmentCommandSize) {
                 return fail(output, error, ImageErrorCode::invalid_segment,
                             "LC_SEGMENT is shorter than its fixed header");
@@ -256,6 +273,7 @@ bool load_armv7_executable(const std::vector<std::uint8_t>& file,
                         read_u32(file, state_position + 16u * 4u);
                     candidate.entry_address = candidate.initial_context.reg(15);
                     candidate.has_initial_context = true;
+                    candidate.has_entry_point = true;
                 }
                 state_position += static_cast<std::size_t>(state_bytes);
             }
@@ -306,8 +324,31 @@ bool load_armv7_executable(const std::vector<std::uint8_t>& file,
         return fail(output, error, ImageErrorCode::invalid_load_command,
                     "load commands do not consume sizeofcmds exactly");
     }
-    if (!candidate.has_initial_context) {
-        std::string message = "no ARM_THREAD_STATE (flavor=1, at least 17 words) was found";
+    if (!candidate.has_initial_context && has_lc_main) {
+        bool translated = false;
+        for (const auto& segment : candidate.segments) {
+            const std::uint64_t file_end =
+                static_cast<std::uint64_t>(segment.file_offset) + segment.file_size;
+            if (main_entryoff >= segment.file_offset && main_entryoff < file_end) {
+                const std::uint64_t address =
+                    static_cast<std::uint64_t>(segment.vm_address) +
+                    (main_entryoff - segment.file_offset);
+                if (address <= std::numeric_limits<std::uint32_t>::max()) {
+                    candidate.entry_address = static_cast<std::uint32_t>(address);
+                    candidate.has_entry_point = true;
+                    translated = true;
+                }
+                break;
+            }
+        }
+        if (!translated) {
+            return fail(output, error, ImageErrorCode::invalid_entry_point,
+                        "LC_MAIN entryoff does not map to a file-backed segment");
+        }
+    }
+
+    if (!candidate.has_entry_point) {
+        std::string message = "no ARM_THREAD_STATE or LC_MAIN entry point was found";
         message += "; LC_THREAD commands=" + std::to_string(thread_command_count);
         message += ", LC_UNIXTHREAD commands=" + std::to_string(unix_thread_command_count);
         message += "; states: ";
@@ -338,9 +379,9 @@ bool load_armv7_executable(const std::vector<std::uint8_t>& file,
         previous = &segment;
     }
 
-    const std::uint32_t entry_lookup = candidate.initial_context.thumb_state()
-        ? (candidate.entry_address & ~1u)
-        : candidate.entry_address;
+    const std::uint32_t entry_lookup = candidate.has_initial_context &&
+        candidate.initial_context.thumb_state()
+        ? (candidate.entry_address & ~1u) : candidate.entry_address;
     bool entry_is_executable = false;
     for (const auto& segment : candidate.segments) {
         if (segment_contains(segment, entry_lookup, 1u) &&
