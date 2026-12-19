@@ -65,6 +65,14 @@ struct ThreadStateInfo {
     bool is_arm_thread_state{};
 };
 
+struct DylibDependency {
+    std::string install_name;
+    std::uint32_t timestamp{};
+    std::uint32_t current_version{};
+    std::uint32_t compatibility_version{};
+    bool weak{};
+};
+
 struct LoadedImage {
     std::size_t thread_command_count{};
     std::size_t unix_thread_command_count{};
@@ -76,7 +84,8 @@ struct LoadedImage {
     std::uint32_t file_type{};
     std::uint32_t flags{};
     std::vector<LoadedSegment> segments;
-    std::vector<std::string> dependencies;
+    std::vector<std::string> dependencies; // Compatibility list of install names.
+    std::vector<DylibDependency> dylib_dependencies;
     Armv7Context initial_context{};
     std::uint32_t entry_address{};
     bool has_initial_context{};
