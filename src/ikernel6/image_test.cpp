@@ -182,16 +182,45 @@ int main() {
     put32(with_dyld_info, dyld_command + 4u, dyld_command_size);
     for (std::size_t field = 0; field < 5u; ++field) {
         put32(with_dyld_info, dyld_command + 8u + field * 8u, 0x1000u);
-        put32(with_dyld_info, dyld_command + 12u + field * 8u, 1u);
+        put32(with_dyld_info, dyld_command + 12u + field * 8u, field == 0u ? 5u : 1u);
     }
+    // SET_TYPE(pointer), SET_SEGMENT_AND_OFFSET(0, 0), DO_REBASE(1), DONE.
+    with_dyld_info[0x1000u] = 0x11u;
+    with_dyld_info[0x1001u] = 0x20u;
+    with_dyld_info[0x1002u] = 0x00u;
+    with_dyld_info[0x1003u] = 0x51u;
+    with_dyld_info[0x1004u] = 0x00u;
     assert(ikernel6::load_armv7_executable(with_dyld_info, image, error));
     assert(image.has_dyld_info);
     assert(image.dyld_info.rebase.file_offset == 0x1000u);
-    assert(image.dyld_info.rebase.size == 1u);
+    assert(image.dyld_info.rebase.size == 5u);
     assert(image.dyld_info.bind.file_offset == 0x1000u);
     assert(image.dyld_info.weak_bind.size == 1u);
     assert(image.dyld_info.lazy_bind.size == 1u);
     assert(image.dyld_info.export_trie.size == 1u);
+    assert(image.rebase_actions.size() == 1u);
+    assert(image.rebase_actions[0].type == ikernel6::DyldRebaseType::pointer);
+    assert(image.rebase_actions[0].segment_index == 0u);
+    assert(image.rebase_actions[0].segment_offset == 0u);
+
+    // Truncated ULEB128 and a target outside __TEXT are rejected.
+    auto bad_rebase_uleb = with_dyld_info;
+    bad_rebase_uleb[0x1000u] = 0x20u;
+    bad_rebase_uleb[0x1001u] = 0x80u;
+    put32(bad_rebase_uleb, dyld_command + 12u, 2u);
+    assert(!ikernel6::load_armv7_executable(bad_rebase_uleb, image, error));
+    assert(error.code == ikernel6::ImageErrorCode::invalid_load_command);
+
+    auto bad_rebase_target = with_dyld_info;
+    bad_rebase_target[0x1000u] = 0x11u;
+    bad_rebase_target[0x1001u] = 0x20u;
+    bad_rebase_target[0x1002u] = 0x80u;
+    bad_rebase_target[0x1003u] = 0x20u; // ULEB128 0x1000, exactly past __TEXT.
+    bad_rebase_target[0x1004u] = 0x51u;
+    bad_rebase_target[0x1005u] = 0x00u;
+    put32(bad_rebase_target, dyld_command + 12u, 6u);
+    assert(!ikernel6::load_armv7_executable(bad_rebase_target, image, error));
+    assert(error.code == ikernel6::ImageErrorCode::invalid_load_command);
 
     // MH_DYLINKER is rejected by default and accepted only for structural inspection.
     auto dyld = file;
