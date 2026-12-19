@@ -134,6 +134,23 @@ int main() {
     assert(!image.has_initial_context && !image.has_entry_point);
     assert(image.segments.size() == 2u);
 
+    // MH_DYLINKER with ARM_THREAD_STATE must point into executable __TEXT.
+    auto dyld_with_state = file;
+    put32(dyld_with_state, 12u, 7u);
+    assert(ikernel6::load_armv7_executable(
+        dyld_with_state, image, error, inspect_options));
+    assert(image.has_initial_context && image.has_entry_point);
+    assert(image.initial_context.reg(15) == 0x1000u);
+    assert(image.entry_address == image.initial_context.reg(15));
+
+    auto dyld_bad_pc = dyld_with_state;
+    constexpr std::size_t dyld_thread_command = 28u + 56u + 56u;
+    put32(dyld_bad_pc, dyld_thread_command + 16u + 15u * 4u, 0x3000u);
+    assert(!ikernel6::load_armv7_executable(
+        dyld_bad_pc, image, error, inspect_options));
+    assert(error.code == ikernel6::ImageErrorCode::invalid_entry_point);
+    assert(error.message.find("__TEXT") != std::string::npos);
+
     // Unsupported thread-state flavors must be reported, not accepted as an entry point.
     auto unsupported_state = file;
     put32(unsupported_state, 28u + 56u + 56u + 8u, 7u);
