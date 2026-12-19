@@ -182,7 +182,7 @@ int main() {
     put32(with_dyld_info, dyld_command + 4u, dyld_command_size);
     for (std::size_t field = 0; field < 5u; ++field) {
         put32(with_dyld_info, dyld_command + 8u + field * 8u, 0x1000u);
-        put32(with_dyld_info, dyld_command + 12u + field * 8u, field == 0u ? 5u : 1u);
+        put32(with_dyld_info, dyld_command + 12u + field * 8u, field == 0u ? 5u : 0u);
     }
     // SET_TYPE(pointer), SET_SEGMENT_AND_OFFSET(0, 0), DO_REBASE(1), DONE.
     with_dyld_info[0x1000u] = 0x11u;
@@ -195,9 +195,10 @@ int main() {
     assert(image.dyld_info.rebase.file_offset == 0x1000u);
     assert(image.dyld_info.rebase.size == 5u);
     assert(image.dyld_info.bind.file_offset == 0x1000u);
-    assert(image.dyld_info.weak_bind.size == 1u);
-    assert(image.dyld_info.lazy_bind.size == 1u);
-    assert(image.dyld_info.export_trie.size == 1u);
+    assert(image.dyld_info.bind.size == 0u);
+    assert(image.dyld_info.weak_bind.size == 0u);
+    assert(image.dyld_info.lazy_bind.size == 0u);
+    assert(image.dyld_info.export_trie.size == 0u);
     assert(image.rebase_actions.size() == 1u);
     assert(image.rebase_actions[0].type == ikernel6::DyldRebaseType::pointer);
     assert(image.rebase_actions[0].segment_index == 0u);
