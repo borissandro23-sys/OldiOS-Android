@@ -324,15 +324,27 @@ bool load_armv7_executable(const std::vector<std::uint8_t>& file,
                 return fail(output, error, ImageErrorCode::invalid_load_command,
                             "LC_DYLD_INFO is shorter than its fixed header");
             }
-            // Five offset/size pairs follow the command header: rebase, bind,
-            // weak bind, lazy bind and export trie. Validate every file range.
-            for (std::size_t field = 0; field < 10u; field += 2u) {
-                const std::uint32_t offset = read_u32(file, position + 8u + field * 4u);
-                const std::uint32_t size = read_u32(file, position + 12u + field * 4u);
+            // Five offset/size pairs: rebase, bind, weak bind, lazy bind, export trie.
+            DyldDataRange* ranges[] = {
+                &candidate.dyld_info.rebase,
+                &candidate.dyld_info.bind,
+                &candidate.dyld_info.weak_bind,
+                &candidate.dyld_info.lazy_bind,
+                &candidate.dyld_info.export_trie
+            };
+            for (std::size_t field = 0; field < 5u; ++field) {
+                const std::uint32_t offset = read_u32(file, position + 8u + field * 8u);
+                const std::uint32_t size = read_u32(file, position + 12u + field * 8u);
                 if (size != 0 && !range_ok(offset, size, file.size())) {
                     return fail(output, error, ImageErrorCode::invalid_load_command,
                                 "dyld metadata range extends beyond the file");
                 }
+                ranges[field]->file_offset = offset;
+                ranges[field]->size = size;
+            }
+            if (candidate.has_dyld_info) {
+                return fail(output, error, ImageErrorCode::invalid_load_command,
+                            "duplicate LC_DYLD_INFO command");
             }
             candidate.has_dyld_info = true;
         }
