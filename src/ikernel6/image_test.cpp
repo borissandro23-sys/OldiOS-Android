@@ -203,6 +203,34 @@ int main() {
     assert(image.rebase_actions[0].segment_index == 0u);
     assert(image.rebase_actions[0].segment_offset == 0u);
 
+    // Exercise the remaining classic rebase stepping forms on file-backed targets.
+    auto all_rebase_forms = with_dyld_info;
+    all_rebase_forms.resize(0x1020u, 0u);
+    put32(all_rebase_forms, 28u + 36u, 0x20u); // __TEXT filesize
+    const std::uint8_t rebase_program[] = {
+        0x11u,             // SET_TYPE(pointer)
+        0x20u, 0x00u,      // SET_SEGMENT_AND_OFFSET(0, 0)
+        0x51u,             // DO_REBASE_IMM_TIMES(1) -> 0
+        0x31u, 0x00u,      // ADD_ADDR_ULEB(0)
+        0x61u, 0x01u,      // DO_REBASE_ULEB_TIMES(1) -> 4
+        0x41u,             // ADD_ADDR_IMM_SCALED(1) -> 12
+        0x70u, 0x00u,      // DO_REBASE_ADD_ADDR_ULEB(0) -> 12
+        0x81u, 0x01u, 0x00u, // DO_REBASE_ULEB_TIMES_SKIPPING_ULEB(1, 0) -> 16
+        0x00u              // DONE
+    };
+    constexpr std::size_t rebase_program_size = sizeof(rebase_program);
+    for (std::size_t i = 0; i < rebase_program_size; ++i) {
+        all_rebase_forms[0x1000u + i] = rebase_program[i];
+    }
+    put32(all_rebase_forms, dyld_command + 12u,
+          static_cast<std::uint32_t>(rebase_program_size));
+    assert(ikernel6::load_armv7_executable(all_rebase_forms, image, error));
+    assert(image.rebase_actions.size() == 4u);
+    assert(image.rebase_actions[0].segment_offset == 0u);
+    assert(image.rebase_actions[1].segment_offset == 4u);
+    assert(image.rebase_actions[2].segment_offset == 12u);
+    assert(image.rebase_actions[3].segment_offset == 16u);
+
     // dyld segment indices follow LC_SEGMENT command order, not VM-address order.
     // Move __TEXT above __DATA so address sorting would otherwise reverse them.
     auto reordered_segments = with_dyld_info;
