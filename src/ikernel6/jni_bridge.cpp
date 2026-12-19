@@ -118,8 +118,7 @@ Java_sys_borissandro23_oldios_NativeRuntime_inspectExecutableNative(
         } else {
             report << "Точка входа: не задана (для проверки структуры не требуется)\n";
         }
-        report
-               << "Сегментов: " << image.segments.size() << "\n"
+        report << "Сегментов: " << image.segments.size() << "\n"
                << "Выделено виртуальной памяти: " << mapped_bytes / 1024u << " КБ\n"
                << "Зависимостей dylib: " << image.dependencies.size() << "\n"
                << "Метаданные dyld: " << (image.has_dyld_info ? "есть" : "нет") << "\n\n"
@@ -145,7 +144,12 @@ Java_sys_borissandro23_oldios_NativeRuntime_inspectExecutableNative(
         } else {
             report << "ARM thread state отсутствует; контекст не создавался. ";
         }
-        report << "Код iOS не запускался. MH_DYLINKER пока проверяется только структурно.";
+        report << "Код iOS не запускался. ";
+        if (image.file_type == 7u) {
+            report << "MH_DYLINKER принят только для структурной проверки.";
+        } else {
+            report << "Для запуска нужны dyld, системные вызовы и Mach IPC.";
+        }
         return make_string(env, report.str());
     } catch (const std::exception& e) {
         return make_string(env, std::string("Ошибка ikernel-6: ") + e.what());
