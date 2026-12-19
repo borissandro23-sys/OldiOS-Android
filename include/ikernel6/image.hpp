@@ -66,6 +66,8 @@ struct LoadedImage {
     Armv7Context initial_context{};
     std::uint32_t entry_address{};
     bool has_initial_context{};
+    bool has_entry_point{};
+    std::uint64_t main_stack_size{};
     bool has_dyld_info{};
     bool requires_dyld{};
 };
