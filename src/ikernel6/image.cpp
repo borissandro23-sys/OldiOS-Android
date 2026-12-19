@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <cstring>
+#include <iomanip>
+#include <sstream>
 #include <utility>
 
 namespace ikernel6 {
@@ -24,6 +26,22 @@ constexpr std::size_t kSegmentCommandSize = 56u;
 constexpr std::size_t kSectionSize = 68u;
 constexpr std::size_t kDylibCommandSize = 24u;
 constexpr std::size_t kDyldInfoCommandSize = 48u;
+
+const char* load_command_name(std::uint32_t command) noexcept {
+    switch (command) {
+        case 0x1u: return "LC_SEGMENT";
+        case 0x2u: return "LC_SYMTAB";
+        case 0x4u: return "LC_THREAD";
+        case 0x5u: return "LC_UNIXTHREAD";
+        case 0xcu: return "LC_LOAD_DYLIB";
+        case 0xdu: return "LC_ID_DYLIB";
+        case 0x22u: return "LC_DYLD_INFO";
+        case 0x80000018u: return "LC_LOAD_WEAK_DYLIB";
+        case 0x80000028u: return "LC_MAIN";
+        case 0x80000022u: return "LC_DYLD_INFO_ONLY";
+        default: return "UNKNOWN";
+    }
+}
 
 bool range_ok(std::size_t offset, std::size_t length, std::size_t total) noexcept {
     return offset <= total && length <= total - offset;
@@ -129,6 +147,7 @@ bool load_armv7_executable(const std::vector<std::uint8_t>& file,
     std::size_t thread_command_count = 0;
     std::size_t unix_thread_command_count = 0;
     std::string thread_state_summary;
+    std::ostringstream load_command_summary;
 
     for (std::uint32_t index = 0; index < command_count; ++index) {
         if (!range_ok(position, 8u, commands_end)) {
@@ -138,6 +157,9 @@ bool load_armv7_executable(const std::vector<std::uint8_t>& file,
 
         const std::uint32_t command = read_u32(file, position);
         const std::uint32_t command_size = read_u32(file, position + 4u);
+        load_command_summary << "\\n  #" << index << " " << load_command_name(command)
+                             << " (0x" << std::hex << command << std::dec
+                             << "), size=" << command_size;
         if (command_size < 8u || !range_ok(position, command_size, commands_end)) {
             return fail(output, error, ImageErrorCode::invalid_load_command,
                         "load-command size exceeds the command area");
@@ -290,6 +312,8 @@ bool load_armv7_executable(const std::vector<std::uint8_t>& file,
         message += ", LC_UNIXTHREAD commands=" + std::to_string(unix_thread_command_count);
         message += "; states: ";
         message += thread_state_summary.empty() ? "none" : thread_state_summary;
+        message += "; load commands:";
+        message += load_command_summary.str();
         return fail(output, error, ImageErrorCode::missing_thread_state, message.c_str());
     }
 
