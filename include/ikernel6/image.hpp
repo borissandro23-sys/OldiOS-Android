@@ -58,7 +58,19 @@ struct LoadedSegment {
     bool mapped{};
 };
 
+struct ThreadStateInfo {
+    std::uint32_t command{};
+    std::uint32_t flavor{};
+    std::uint32_t word_count{};
+    bool is_arm_thread_state{};
+};
+
 struct LoadedImage {
+    std::size_t thread_command_count{};
+    std::size_t unix_thread_command_count{};
+    bool has_lc_main{};
+    std::uint64_t main_entryoff{};
+    std::vector<ThreadStateInfo> thread_states;
     std::uint32_t cpu_type{};
     std::uint32_t cpu_subtype{};
     std::uint32_t file_type{};
