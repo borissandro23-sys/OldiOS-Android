@@ -385,6 +385,7 @@ bool load_armv7_executable(const std::vector<std::uint8_t>& file,
 
     bool executable_segment_found = false;
     bool entry_is_executable = false;
+    bool dylinker_entry_in_text = false;
     const std::uint32_t entry_lookup = candidate.has_initial_context &&
         candidate.initial_context.thumb_state()
         ? (candidate.entry_address & ~1u) : candidate.entry_address;
@@ -397,7 +398,14 @@ bool load_armv7_executable(const std::vector<std::uint8_t>& file,
         if (candidate.has_entry_point &&
             segment_contains(segment, entry_lookup, 1u)) {
             entry_is_executable = true;
+            if (segment.name == "__TEXT") {
+                dylinker_entry_in_text = true;
+            }
         }
+    }
+    if (is_dylinker && candidate.has_entry_point && !dylinker_entry_in_text) {
+        return fail(output, error, ImageErrorCode::invalid_entry_point,
+                    "MH_DYLINKER ARM PC does not point inside executable __TEXT");
     }
     if (!executable_segment_found) {
         return fail(output, error, ImageErrorCode::invalid_entry_point,
