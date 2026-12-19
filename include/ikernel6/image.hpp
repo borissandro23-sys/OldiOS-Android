@@ -90,6 +90,16 @@ struct DyldRebaseAction {
     std::uint32_t segment_offset{};
 };
 
+struct DyldBindAction {
+    DyldRebaseType type{DyldRebaseType::pointer};
+    std::int32_t dylib_ordinal{};
+    std::uint8_t symbol_flags{};
+    std::string symbol_name;
+    std::int64_t addend{};
+    std::uint32_t segment_index{};
+    std::uint32_t segment_offset{};
+};
+
 struct DyldInfoRanges {
     DyldDataRange rebase;
     DyldDataRange bind;
@@ -120,6 +130,10 @@ struct LoadedImage {
     DyldInfoRanges dyld_info{};
     // Validated rebase locations. The parser records actions but does not patch memory.
     std::vector<DyldRebaseAction> rebase_actions;
+    // Bind records are inspection-only; no symbols are resolved or patched.
+    std::vector<DyldBindAction> bind_actions;
+    std::vector<DyldBindAction> weak_bind_actions;
+    std::vector<DyldBindAction> lazy_bind_actions;
     bool requires_dyld{};
 };
 
