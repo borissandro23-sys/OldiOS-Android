@@ -1,6 +1,7 @@
 #include "ikernel6/image.hpp"
 
 #include <cassert>
+#include <cstddef>
 #include <cstdint>
 #include <vector>
 
@@ -136,6 +137,7 @@ int main() {
 
     // Dylib load commands retain install names, versions and weak-link metadata.
     auto with_dylib = file;
+    constexpr std::size_t command_bytes = 56u * 2u + 8u + 8u + 17u * 4u;
     const char dylib_name[] = "/usr/lib/libSystem.B.dylib";
     constexpr std::size_t dylib_command = 28u + command_bytes;
     constexpr std::size_t dylib_name_offset = 24u;
