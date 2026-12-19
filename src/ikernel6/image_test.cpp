@@ -97,6 +97,19 @@ int main() {
     assert(image.entry_address == 0x1000u);
     assert(image.initial_context.reg(0) == 1u);
     assert(image.initial_context.reg(13) == 0x3ffcu);
+
+    // LC_THREAD uses the same ARM thread-state descriptor format.
+    auto lc_thread = file;
+    put32(lc_thread, 28u + 56u + 56u, 4u);
+    assert(ikernel6::load_armv7_executable(lc_thread, image, error));
+    assert(image.has_initial_context && image.entry_address == 0x1000u);
+
+    // Unsupported thread-state flavors must be reported, not accepted as an entry point.
+    auto unsupported_state = file;
+    put32(unsupported_state, 28u + 56u + 56u + 8u, 7u);
+    assert(!ikernel6::load_armv7_executable(unsupported_state, image, error));
+    assert(error.code == ikernel6::ImageErrorCode::missing_thread_state);
+    assert(error.message.find("flavor=7") != std::string::npos);
     assert(ikernel6::is_executable(image, 0x1000u));
     assert(!ikernel6::is_executable(image, 0x3000u));
 
