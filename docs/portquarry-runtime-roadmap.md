@@ -15,6 +15,18 @@ OldiOS-Android targets iPhone4,1 / iOS 6.1.3 / build 10B329 (ARMv7). PortQuarry'
 - JNI currently exposes inspection functionality. It does not execute launchd, dyld, or SpringBoard.
 - HFSX extraction and shared-cache audits provide input data, but do not implement dyld mapping, rebasing, binding, or Darwin process services.
 
+## Current dyld inspection milestone
+
+The Mach-O inspector now:
+- preserves dylib install names, compatibility/current versions, and weak-load metadata;
+- validates all five `LC_DYLD_INFO` data ranges;
+- decodes classic rebase, bind, weak-bind, and lazy-bind opcode streams into bounded action records;
+- validates ULEB128/SLEB128 operands, segment indexes, symbol termination, and target ranges;
+- keeps segment indexes aligned with original `LC_SEGMENT` load-command order;
+- reports the number of decoded rebase and bind actions through the JNI inspection report.
+
+These records are inspection results only. The code does not apply relocations, resolve symbols, map dependent images, or execute dyld. Threaded bind opcodes are not supported yet.
+
 ## PortQuarry concepts worth studying
 
 1. **Firmware model and path resolution** — keep the guest root read-only and resolve HFS symbolic links consistently. Adapt version/build validation for 10B329 rather than copying PortQuarry's 10A403 assumptions.
