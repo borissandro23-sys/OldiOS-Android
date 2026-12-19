@@ -110,6 +110,9 @@ int main() {
     assert(!ikernel6::load_armv7_executable(unsupported_state, image, error));
     assert(error.code == ikernel6::ImageErrorCode::missing_thread_state);
     assert(error.message.find("flavor=7") != std::string::npos);
+
+    // A rejected image clears the output; reload the valid fixture before memory checks.
+    assert(ikernel6::load_armv7_executable(file, image, error));
     assert(ikernel6::is_executable(image, 0x1000u));
     assert(!ikernel6::is_executable(image, 0x3000u));
 
