@@ -300,6 +300,18 @@ int main() {
     assert(image.lazy_bind_actions[1].symbol_name == "qux");
     assert(image.lazy_bind_actions[1].segment_offset == 4u);
 
+    auto truncated_bind_addend = with_bind_streams;
+    truncated_bind_addend[bind_offset + 8u] = 0x80u; // SLEB128 continuation without a next byte.
+    put32(truncated_bind_addend, dyld_command + 20u, 9u);
+    assert(!ikernel6::load_armv7_executable(truncated_bind_addend, image, error));
+    assert(error.code == ikernel6::ImageErrorCode::invalid_load_command);
+
+    auto unsupported_threaded_bind = with_bind_streams;
+    unsupported_threaded_bind[bind_offset] = 0xd0u;
+    put32(unsupported_threaded_bind, dyld_command + 20u, 1u);
+    assert(!ikernel6::load_armv7_executable(unsupported_threaded_bind, image, error));
+    assert(error.code == ikernel6::ImageErrorCode::invalid_load_command);
+
     // dyld segment indices follow LC_SEGMENT command order, not VM-address order.
     // Move __TEXT above __DATA so address sorting would otherwise reverse them.
     auto reordered_segments = with_dyld_info;
