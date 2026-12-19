@@ -163,10 +163,10 @@ bool decode_rebase_stream(const std::vector<std::uint8_t>& file,
     std::uint64_t segment_offset = 0;
     bool segment_is_set = false;
 
-    const auto read_uleb = [&](std::uint64_t& value) mutable {
+    const auto read_uleb = [&](std::uint64_t& value) {
         return read_uleb128(file, end, position, value);
     };
-    const auto emit = [&]() mutable {
+    const auto emit = [&]() {
         if (!segment_is_set || segment_index >= segments.size() ||
             type < 1u || type > 3u || actions.size() >= kMaxRebaseActions) {
             return false;
@@ -185,7 +185,7 @@ bool decode_rebase_stream(const std::vector<std::uint8_t>& file,
         });
         return true;
     };
-    const auto add_offset = [&](std::uint64_t amount) mutable {
+    const auto add_offset = [&](std::uint64_t amount) {
         if (amount > std::numeric_limits<std::uint64_t>::max() - segment_offset) {
             return false;
         }
