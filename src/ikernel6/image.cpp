@@ -539,25 +539,32 @@ bool load_armv7_executable(const std::vector<std::uint8_t>& file,
         return fail(output, error, ImageErrorCode::missing_thread_state, message.c_str());
     }
 
-    std::sort(candidate.segments.begin(), candidate.segments.end(),
-              [](const LoadedSegment& left, const LoadedSegment& right) {
-                  return left.vm_address < right.vm_address;
+    // Keep segments in LC_SEGMENT command order: dyld rebase opcodes address
+    // them by that index. Sort a separate pointer list only for overlap checks.
+    std::vector<const LoadedSegment*> segments_by_address;
+    segments_by_address.reserve(candidate.segments.size());
+    for (const auto& segment : candidate.segments) {
+        segments_by_address.push_back(&segment);
+    }
+    std::sort(segments_by_address.begin(), segments_by_address.end(),
+              [](const LoadedSegment* left, const LoadedSegment* right) {
+                  return left->vm_address < right->vm_address;
               });
 
     const LoadedSegment* previous = nullptr;
-    for (const auto& segment : candidate.segments) {
-        if (!segment.mapped || segment.vm_size == 0) {
+    for (const auto* segment : segments_by_address) {
+        if (!segment->mapped || segment->vm_size == 0) {
             continue;
         }
         if (previous != nullptr) {
             const std::uint64_t previous_end =
                 static_cast<std::uint64_t>(previous->vm_address) + previous->vm_size;
-            if (segment.vm_address < previous_end) {
+            if (segment->vm_address < previous_end) {
                 return fail(output, error, ImageErrorCode::overlapping_segments,
                             "mapped Mach-O segments overlap in virtual memory");
             }
         }
-        previous = &segment;
+        previous = segment;
     }
 
     bool executable_segment_found = false;
