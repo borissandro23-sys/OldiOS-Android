@@ -96,10 +96,14 @@ fn decrypt_inner(
         }
     }
 
-    if data_size == 0 || data_offset > input_len {
+    let key_table_end = HEADER_MIN as u64 + u64::from(key_count) * 20;
+    if data_size == 0 || data_offset < key_table_end || data_offset > input_len {
         return Err(invalid("invalid encrcdsa encrypted data range"));
     }
     let block_count = (data_size - 1) / block_size + 1;
+    if block_count > u64::from(u32::MAX) + 1 {
+        return Err(invalid("encrcdsa block counter exceeds the supported 32-bit range"));
+    }
     let encrypted_len = block_count.checked_mul(block_size)
         .ok_or_else(|| invalid("encrypted payload length overflow"))?;
     if encrypted_len > input_len - data_offset {
