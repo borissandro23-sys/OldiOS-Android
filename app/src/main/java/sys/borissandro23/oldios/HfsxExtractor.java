@@ -523,6 +523,7 @@ public final class HfsxExtractor {
             int symlinkCount = writeSymlinkManifest(staging, catalog.files);
             IntegrityAudit integrity = writeIntegrityManifest(staging, catalog.files, sourceDigests);
             int hardLinkAuditCount = writeHardLinkAudit(staging, catalog);
+            int metadataEntries = writeMetadataManifest(staging, catalog);
             writeCriticalForkManifest(staging, catalog);
 
             // Keep the previous extraction until the new tree is completely ready.
@@ -560,7 +561,8 @@ public final class HfsxExtractor {
                 .append(attributesAudit)
                 .append(resourceForkAudit)
                 .append("Resource fork extraction: completed\n")
-                .append("Extended attributes и метаданные Finder: не извлекались\n")
+                .append("Metadata manifest: ").append(metadataEntries).append(" записей; .oldios-metadata.tsv\n")
+                .append("Extended attributes: отдельный экспорт пока не выполняется\n")
                 .append("Каталог результата: ").append(destination.getAbsolutePath()).append('\n')
                 .append("Проверка записи: все data fork записаны с ожидаемой длиной.");
             appendCatalogTargetAudit(report, catalog);
@@ -2084,6 +2086,56 @@ public final class HfsxExtractor {
         if (temporary.length() != fork.logicalSize)
             throw new IOException("Размер записанного файла не совпал с data fork.");
         return digestHex(sourceDigest.digest());
+    }
+
+    /**
+     * Writes portable HFS+ Catalog metadata without changing host filesystem attributes.
+     * Paths are Base64-encoded so tabs, newlines and non-ASCII names remain unambiguous.
+     */
+    private static int writeMetadataManifest(File staging, Catalog catalog) throws Exception {
+        File manifest = new File(staging, ".oldios-metadata.tsv");
+        int entries = 0;
+        try (FileOutputStream output = new FileOutputStream(manifest)) {
+            output.write(("kind\tpath_b64\tcnid\tparent_cnid\tmode_octal\towner\tgroup" +
+                "\tadmin_flags\towner_flags\tfinder_type\tfinder_creator\trecord_flags" +
+                "\tspecial\tdata_fork_size\tresource_fork_size\n")
+                .getBytes(StandardCharsets.US_ASCII));
+            List<Folder> folders = new ArrayList<>(catalog.folders.values());
+            Collections.sort(folders, new Comparator<Folder>() {
+                @Override public int compare(Folder a, Folder b) {
+                    return Long.compare(a.id, b.id);
+                }
+            });
+            for (Folder folder : folders) {
+                String path = folder.relativePath == null ? "" : folder.relativePath;
+                String path64 = android.util.Base64.encodeToString(
+                    path.getBytes(StandardCharsets.UTF_8), android.util.Base64.NO_WRAP);
+                String line = "DIR\t" + path64 + "\t" + folder.id + "\t" +
+                    folder.parentId + "\t" + String.format(Locale.US, "%04o", folder.fileMode) +
+                    "\t" + folder.ownerId + "\t" + folder.groupId + "\t" +
+                    folder.adminFlags + "\t" + folder.ownerFlags + "\t\t\t\t" +
+                    folder.special + "\t0\t0\n";
+                output.write(line.getBytes(StandardCharsets.US_ASCII));
+                entries++;
+            }
+            for (FileEntry file : catalog.files) {
+                String path = file.relativePath == null ? "" : file.relativePath;
+                String path64 = android.util.Base64.encodeToString(
+                    path.getBytes(StandardCharsets.UTF_8), android.util.Base64.NO_WRAP);
+                String line = "FILE\t" + path64 + "\t" + file.id + "\t" +
+                    file.parentId + "\t" + String.format(Locale.US, "%04o", file.fileMode) +
+                    "\t" + file.ownerId + "\t" + file.groupId + "\t" +
+                    file.adminFlags + "\t" + file.ownerFlags + "\t" +
+                    file.finderType + "\t" + file.finderCreator + "\t" +
+                    file.recordFlags + "\t" + file.special + "\t" +
+                    file.dataFork.logicalSize + "\t" + file.resourceFork.logicalSize + "\n";
+                output.write(line.getBytes(StandardCharsets.US_ASCII));
+                entries++;
+            }
+            output.flush();
+            output.getFD().sync();
+        }
+        return entries;
     }
 
     private static IntegrityAudit writeIntegrityManifest(File staging, List<FileEntry> files,
