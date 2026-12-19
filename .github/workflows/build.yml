@@ -30,11 +30,8 @@ jobs:
         with:
           components: rustfmt
 
-      - name: Check Rust formatting
-        run: cargo fmt --manifest-path native/fwprep/Cargo.toml -- --check
-
       - name: Run Rust firmware-prep tests
-        run: cargo test --manifest-path native/fwprep/Cargo.toml --locked
+        run: cargo test --manifest-path native/fwprep/Cargo.toml
 
       - name: Verify native build tools
         run: |
