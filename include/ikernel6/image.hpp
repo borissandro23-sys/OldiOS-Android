@@ -78,6 +78,18 @@ struct DyldDataRange {
     std::uint32_t size{};
 };
 
+enum class DyldRebaseType : std::uint8_t {
+    pointer = 1,
+    text_absolute32 = 2,
+    text_pcrel32 = 3
+};
+
+struct DyldRebaseAction {
+    DyldRebaseType type{DyldRebaseType::pointer};
+    std::uint32_t segment_index{};
+    std::uint32_t segment_offset{};
+};
+
 struct DyldInfoRanges {
     DyldDataRange rebase;
     DyldDataRange bind;
@@ -106,6 +118,8 @@ struct LoadedImage {
     std::uint64_t main_stack_size{};
     bool has_dyld_info{};
     DyldInfoRanges dyld_info{};
+    // Validated rebase locations. The parser records actions but does not patch memory.
+    std::vector<DyldRebaseAction> rebase_actions;
     bool requires_dyld{};
 };
 
