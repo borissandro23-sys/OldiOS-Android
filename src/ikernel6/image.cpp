@@ -13,6 +13,7 @@ namespace {
 constexpr std::uint32_t kMhMagic = 0xfeedfaceu;
 constexpr std::uint32_t kCpuTypeArm = 12u;
 constexpr std::uint32_t kMhExecute = 2u;
+constexpr std::uint32_t kMhDylinker = 7u;
 constexpr std::uint32_t kLcSegment = 0x1u;
 constexpr std::uint32_t kLcThread = 0x4u;
 constexpr std::uint32_t kLcUnixThread = 0x5u;
@@ -139,9 +140,11 @@ bool load_armv7_executable(const std::vector<std::uint8_t>& file,
         return fail(output, error, ImageErrorCode::unsupported_architecture,
                     "image is not a supported ARMv6/ARMv7 Mach-O");
     }
-    if (candidate.file_type != kMhExecute) {
+    const bool is_dylinker = candidate.file_type == kMhDylinker;
+    if (candidate.file_type != kMhExecute &&
+        !(is_dylinker && options.allow_dylinker_inspection)) {
         return fail(output, error, ImageErrorCode::unsupported_file_type,
-                    "only MH_EXECUTE images are supported by this loader stage");
+                    "only MH_EXECUTE is executable; MH_DYLINKER requires inspection mode");
     }
     if (command_count > command_bytes / 8u ||
         !range_ok(kMachHeaderSize, command_bytes, file.size())) {
@@ -348,7 +351,7 @@ bool load_armv7_executable(const std::vector<std::uint8_t>& file,
         }
     }
 
-    if (!candidate.has_entry_point) {
+    if (!candidate.has_entry_point && !is_dylinker) {
         std::string message = "no ARM_THREAD_STATE or LC_MAIN entry point was found";
         message += "; LC_THREAD commands=" + std::to_string(thread_command_count);
         message += ", LC_UNIXTHREAD commands=" + std::to_string(unix_thread_command_count);
@@ -380,18 +383,27 @@ bool load_armv7_executable(const std::vector<std::uint8_t>& file,
         previous = &segment;
     }
 
+    bool executable_segment_found = false;
+    bool entry_is_executable = false;
     const std::uint32_t entry_lookup = candidate.has_initial_context &&
         candidate.initial_context.thumb_state()
         ? (candidate.entry_address & ~1u) : candidate.entry_address;
-    bool entry_is_executable = false;
     for (const auto& segment : candidate.segments) {
-        if (segment_contains(segment, entry_lookup, 1u) &&
-            (segment.initial_protection & kVmProtExecute) != 0) {
+        if (!segment.mapped ||
+            (segment.initial_protection & kVmProtExecute) == 0) {
+            continue;
+        }
+        executable_segment_found = true;
+        if (candidate.has_entry_point &&
+            segment_contains(segment, entry_lookup, 1u)) {
             entry_is_executable = true;
-            break;
         }
     }
-    if (!entry_is_executable) {
+    if (!executable_segment_found) {
+        return fail(output, error, ImageErrorCode::invalid_entry_point,
+                    "image has no executable mapped segment");
+    }
+    if (candidate.has_entry_point && !entry_is_executable) {
         return fail(output, error, ImageErrorCode::invalid_entry_point,
                     "initial ARM PC does not point into an executable mapped segment");
     }
