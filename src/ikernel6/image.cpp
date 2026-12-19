@@ -251,6 +251,206 @@ bool decode_rebase_stream(const std::vector<std::uint8_t>& file,
     return false; // A non-empty stream must terminate with REBASE_OPCODE_DONE.
 }
 
+bool read_sleb128(const std::vector<std::uint8_t>& bytes,
+                  std::size_t end,
+                  std::size_t& position,
+                  std::int64_t& value) noexcept {
+    std::uint64_t raw = 0;
+    unsigned shift = 0;
+    for (unsigned count = 0; count < 10u; ++count) {
+        if (position >= end) {
+            return false;
+        }
+        const std::uint8_t byte = bytes[position++];
+        const std::uint64_t payload = byte & 0x7fu;
+        if (shift == 63u && payload != 0u && payload != 0x7fu) {
+            return false;
+        }
+        if (shift < 64u) {
+            raw |= payload << shift;
+        } else if (payload != 0u && payload != 0x7fu) {
+            return false;
+        }
+        shift += 7u;
+        if ((byte & 0x80u) == 0) {
+            if (shift < 64u && (byte & 0x40u) != 0) {
+                raw |= (~std::uint64_t{0}) << shift;
+            }
+            value = static_cast<std::int64_t>(raw);
+            return true;
+        }
+    }
+    return false;
+}
+
+bool decode_bind_stream(const std::vector<std::uint8_t>& file,
+                        const DyldDataRange& range,
+                        const std::vector<LoadedSegment>& segments,
+                        std::vector<DyldBindAction>& actions,
+                        bool lazy_stream) {
+    constexpr std::size_t kMaxBindActions = 250000u;
+    constexpr std::uint8_t kOpcodeMask = 0xf0u;
+    constexpr std::uint8_t kImmediateMask = 0x0fu;
+    constexpr std::uint8_t kDone = 0x00u;
+    constexpr std::uint8_t kSetOrdinalImmediate = 0x10u;
+    constexpr std::uint8_t kSetOrdinalUleb = 0x20u;
+    constexpr std::uint8_t kSetSpecialOrdinal = 0x30u;
+    constexpr std::uint8_t kSetSymbol = 0x40u;
+    constexpr std::uint8_t kSetType = 0x50u;
+    constexpr std::uint8_t kSetAddend = 0x60u;
+    constexpr std::uint8_t kSetSegmentAndOffset = 0x70u;
+    constexpr std::uint8_t kAddAddress = 0x80u;
+    constexpr std::uint8_t kDoBind = 0x90u;
+    constexpr std::uint8_t kDoBindAddAddress = 0xa0u;
+    constexpr std::uint8_t kDoBindAddAddressScaled = 0xb0u;
+    constexpr std::uint8_t kDoBindUlebSkipping = 0xc0u;
+
+    if (range.size == 0u) {
+        return true;
+    }
+    std::size_t position = range.file_offset;
+    const std::size_t end = position + range.size;
+    std::int32_t ordinal = 0;
+    std::uint8_t type = 1u;
+    std::uint8_t symbol_flags = 0;
+    std::string symbol_name;
+    std::int64_t addend = 0;
+    std::uint64_t segment_index = 0;
+    std::uint64_t segment_offset = 0;
+    bool segment_is_set = false;
+    bool symbol_is_set = false;
+
+    const auto reset_state = [&]() {
+        ordinal = 0;
+        type = 1u;
+        symbol_flags = 0;
+        symbol_name.clear();
+        addend = 0;
+        segment_index = 0;
+        segment_offset = 0;
+        segment_is_set = false;
+        symbol_is_set = false;
+    };
+    const auto read_uleb = [&](std::uint64_t& value) {
+        return read_uleb128(file, end, position, value);
+    };
+    const auto emit = [&]() {
+        if (!segment_is_set || !symbol_is_set || segment_index >= segments.size() ||
+            type < 1u || type > 3u || actions.size() >= kMaxBindActions) {
+            return false;
+        }
+        const auto& segment = segments[static_cast<std::size_t>(segment_index)];
+        constexpr std::uint64_t width = 4u;
+        if (!segment.mapped || segment_offset > segment.vm_size ||
+            width > static_cast<std::uint64_t>(segment.vm_size) - segment_offset ||
+            segment_offset > std::numeric_limits<std::uint32_t>::max()) {
+            return false;
+        }
+        actions.push_back(DyldBindAction{
+            static_cast<DyldRebaseType>(type), ordinal, symbol_flags, symbol_name,
+            addend, static_cast<std::uint32_t>(segment_index),
+            static_cast<std::uint32_t>(segment_offset)
+        });
+        return true;
+    };
+    const auto add_offset = [&](std::uint64_t amount) {
+        if (amount > std::numeric_limits<std::uint64_t>::max() - segment_offset) {
+            return false;
+        }
+        segment_offset += amount;
+        return true;
+    };
+
+    while (position < end) {
+        const std::uint8_t byte = file[position++];
+        const std::uint8_t opcode = byte & kOpcodeMask;
+        const std::uint8_t immediate = byte & kImmediateMask;
+        std::uint64_t operand = 0;
+        switch (opcode) {
+            case kDone:
+                if (!lazy_stream) {
+                    return true;
+                }
+                reset_state();
+                break;
+            case kSetOrdinalImmediate:
+                ordinal = immediate;
+                break;
+            case kSetOrdinalUleb:
+                if (!read_uleb(operand) ||
+                    operand > static_cast<std::uint64_t>(std::numeric_limits<std::int32_t>::max())) {
+                    return false;
+                }
+                ordinal = static_cast<std::int32_t>(operand);
+                break;
+            case kSetSpecialOrdinal:
+                ordinal = immediate == 0u
+                    ? 0 : static_cast<std::int32_t>(immediate) -
+                        ((immediate & 0x08u) != 0u ? 16 : 0);
+                break;
+            case kSetSymbol: {
+                const std::size_t name_start = position;
+                while (position < end && file[position] != 0u) {
+                    ++position;
+                }
+                if (position == end || position == name_start) {
+                    return false;
+                }
+                symbol_name.assign(
+                    reinterpret_cast<const char*>(file.data() + name_start),
+                    position - name_start);
+                ++position; // NUL terminator
+                symbol_flags = immediate;
+                symbol_is_set = true;
+                break;
+            }
+            case kSetType:
+                if (immediate < 1u || immediate > 3u) return false;
+                type = immediate;
+                break;
+            case kSetAddend:
+                if (!read_sleb128(file, end, position, addend)) return false;
+                break;
+            case kSetSegmentAndOffset:
+                if (immediate >= segments.size() || !read_uleb(operand)) return false;
+                segment_index = immediate;
+                segment_offset = operand;
+                segment_is_set = true;
+                break;
+            case kAddAddress:
+                if (!read_uleb(operand) || !add_offset(operand)) return false;
+                break;
+            case kDoBind:
+                if (!emit() || !add_offset(4u)) return false;
+                break;
+            case kDoBindAddAddress:
+                if (!emit() || !read_uleb(operand) ||
+                    operand > std::numeric_limits<std::uint64_t>::max() - 4u ||
+                    !add_offset(4u + operand)) return false;
+                break;
+            case kDoBindAddAddressScaled:
+                if (!emit() ||
+                    !add_offset(4u + static_cast<std::uint64_t>(immediate) * 4u)) return false;
+                break;
+            case kDoBindUlebSkipping: {
+                std::uint64_t count = 0;
+                std::uint64_t skip = 0;
+                if (!read_uleb(count) || !read_uleb(skip) ||
+                    count > kMaxBindActions - actions.size() ||
+                    skip > std::numeric_limits<std::uint64_t>::max() - 4u) return false;
+                for (std::uint64_t i = 0; i < count; ++i) {
+                    if (!emit() || !add_offset(4u + skip)) return false;
+                }
+                break;
+            }
+            default:
+                // Threaded binds and unknown opcodes are intentionally unsupported.
+                return false;
+        }
+    }
+    return false; // A non-empty bind stream must terminate with DONE.
+}
+
 } // namespace
 
 bool load_armv7_executable(const std::vector<std::uint8_t>& file,
