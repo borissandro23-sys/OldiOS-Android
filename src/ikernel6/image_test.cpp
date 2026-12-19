@@ -97,12 +97,23 @@ int main() {
     assert(image.entry_address == 0x1000u);
     assert(image.initial_context.reg(0) == 1u);
     assert(image.initial_context.reg(13) == 0x3ffcu);
+    assert(image.thread_command_count == 1u);
+    assert(image.unix_thread_command_count == 1u);
+    assert(image.thread_states.size() == 1u);
+    assert(image.thread_states[0].command == 5u);
+    assert(image.thread_states[0].flavor == 1u);
+    assert(image.thread_states[0].word_count == 17u);
+    assert(image.thread_states[0].is_arm_thread_state);
 
     // LC_THREAD uses the same ARM thread-state descriptor format.
     auto lc_thread = file;
     put32(lc_thread, 28u + 56u + 56u, 4u);
     assert(ikernel6::load_armv7_executable(lc_thread, image, error));
     assert(image.has_initial_context && image.entry_address == 0x1000u);
+    assert(image.thread_command_count == 1u);
+    assert(image.unix_thread_command_count == 0u);
+    assert(image.thread_states.size() == 1u);
+    assert(image.thread_states[0].command == 4u);
 
     // LC_MAIN stores a file offset, not an ARM register context.
     auto lc_main = file;
@@ -119,6 +130,9 @@ int main() {
     assert(image.has_entry_point && !image.has_initial_context);
     assert(image.entry_address == 0x1000u);
     assert(image.main_stack_size == 0x4000u);
+    assert(image.has_lc_main);
+    assert(image.main_entryoff == 0x1000u);
+    assert(image.thread_states.empty());
 
     // MH_DYLINKER is rejected by default and accepted only for structural inspection.
     auto dyld = file;
@@ -133,6 +147,8 @@ int main() {
     assert(image.file_type == 7u);
     assert(!image.has_initial_context && !image.has_entry_point);
     assert(image.segments.size() == 2u);
+    assert(image.thread_command_count == 0u);
+    assert(image.unix_thread_command_count == 0u);
 
     // MH_DYLINKER with ARM_THREAD_STATE must point into executable __TEXT.
     auto dyld_with_state = file;
@@ -142,6 +158,8 @@ int main() {
     assert(image.has_initial_context && image.has_entry_point);
     assert(image.initial_context.reg(15) == 0x1000u);
     assert(image.entry_address == image.initial_context.reg(15));
+    assert(image.thread_states.size() == 1u);
+    assert(image.thread_states[0].is_arm_thread_state);
 
     auto dyld_bad_pc = dyld_with_state;
     constexpr std::size_t dyld_thread_command = 28u + 56u + 56u;

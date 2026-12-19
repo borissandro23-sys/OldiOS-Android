@@ -122,7 +122,29 @@ Java_sys_borissandro23_oldios_NativeRuntime_inspectExecutableNative(
                << "Выделено виртуальной памяти: " << mapped_bytes / 1024u << " КБ\n"
                << "Зависимостей dylib: " << image.dependencies.size() << "\n"
                << "Метаданные dyld: " << (image.has_dyld_info ? "есть" : "нет") << "\n\n"
-               << "Сегменты:\n";
+               << "АУДИТ LOAD COMMANDS\n"
+               << "LC_THREAD: " << (image.thread_command_count - image.unix_thread_command_count) << "\n"
+               << "LC_UNIXTHREAD: " << image.unix_thread_command_count << "\n"
+               << "LC_MAIN: " << (image.has_lc_main ? "есть" : "нет") << "\n";
+        if (image.has_lc_main) {
+            report << "LC_MAIN entryoff: 0x" << std::hex << image.main_entryoff
+                   << std::dec << "\n"
+                   << "LC_MAIN stack size: " << image.main_stack_size << " байт\n";
+        }
+        report << "Thread-state descriptors: " << image.thread_states.size() << "\n";
+        for (std::size_t i = 0; i < image.thread_states.size(); ++i) {
+            const auto& state = image.thread_states[i];
+            report << "  [" << i << "] "
+                   << (state.command == 0x5u ? "LC_UNIXTHREAD" : "LC_THREAD")
+                   << " flavor=" << state.flavor
+                   << ", words=" << state.word_count;
+            if (state.is_arm_thread_state && image.has_initial_context) {
+                report << ", ARM PC=0x" << std::hex << image.initial_context.reg(15)
+                       << ", SP=0x" << image.initial_context.reg(13) << std::dec;
+            }
+            report << "\n";
+        }
+        report << "\nСегменты:\n";
 
         for (const auto& segment : image.segments) {
             report << segment.name << "  0x" << std::hex << segment.vm_address
