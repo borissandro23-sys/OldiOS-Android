@@ -236,6 +236,7 @@ public class MainActivity extends Activity {
             button(actions, "Остановить диагностику", v -> requestStopFullDiagnostics());
             button(actions, "Скопировать полный отчёт", v -> copyFullDiagnosticReport());
             button(actions, "Извлечь HFSX (файлы и папки)", v -> extractHfsxRootDmg());
+            button(actions, "Экспортировать dylib в Android/media", v -> exportLibrariesToMedia());
             button(actions, "Остановить извлечение", v -> requestStopHfsxExtraction());
             button(actions, "Скопировать отчёт извлечения", v -> copyHfsxExtractionReport());
             button(actions, "Скопировать полный отчёт HFSX", v -> copyFullHfsxExtractionReport());
@@ -939,6 +940,103 @@ public class MainActivity extends Activity {
             }
         }
         return new File(getFilesDir(), "ResourceForks");
+    }
+
+    private void exportLibrariesToMedia() {
+        File root = new File(getFilesDir(), "firmware/rootfs-extracted");
+        if (!root.isDirectory()) {
+            setStatus("Сначала извлеки HFSX RootFS.");
+            return;
+        }
+        File output = null;
+        File[] mediaDirs = getExternalMediaDirs();
+        if (mediaDirs != null) {
+            for (File mediaDir : mediaDirs) {
+                if (mediaDir == null) continue;
+                File candidate = new File(mediaDir, "Libraries");
+                if ((!candidate.exists() && candidate.mkdirs()) ||
+                    (candidate.isDirectory() && candidate.canWrite())) {
+                    output = candidate;
+                    break;
+                }
+            }
+        }
+        if (output == null) {
+            setStatus("Android/media недоступен. Проверь свободное место и разрешения приложения.");
+            return;
+        }
+        final File destination = output;
+        setStatus("Ищу динамические библиотеки в RootFS…");
+        worker.execute(() -> {
+            int copied = 0;
+            int skipped = 0;
+            long bytes = 0;
+            java.util.ArrayDeque<File> pending = new java.util.ArrayDeque<>();
+            pending.push(root);
+            String rootPath;
+            try {
+                rootPath = root.getCanonicalPath() + File.separator;
+                while (!pending.isEmpty()) {
+                    File directory = pending.pop();
+                    File[] entries = directory.listFiles();
+                    if (entries == null) { skipped++; continue; }
+                    for (File entry : entries) {
+                        if (entry.isDirectory()) {
+                            pending.push(entry);
+                            continue;
+                        }
+                        if (!entry.isFile() || !entry.getName().toLowerCase(java.util.Locale.US).endsWith(".dylib")) {
+                            continue;
+                        }
+                        String canonical = entry.getCanonicalPath();
+                        if (!canonical.startsWith(rootPath)) { skipped++; continue; }
+                        String relative = root.toPath().relativize(entry.toPath()).toString();
+                        File target = new File(destination, relative);
+                        File parent = target.getParentFile();
+                        if (parent != null && !parent.isDirectory() && !parent.mkdirs()) {
+                            skipped++;
+                            continue;
+                        }
+                        File temp = new File(target.getParentFile(), target.getName() + ".part");
+                        try (java.io.InputStream in = new java.io.BufferedInputStream(new FileInputStream(entry));
+                             java.io.OutputStream out = new java.io.BufferedOutputStream(new FileOutputStream(temp))) {
+                            byte[] buffer = new byte[128 * 1024];
+                            int n;
+                            while ((n = in.read(buffer)) != -1) {
+                                out.write(buffer, 0, n);
+                                bytes += n;
+                            }
+                        } catch (Exception copyError) {
+                            temp.delete();
+                            skipped++;
+                            continue;
+                        }
+                        if (target.exists() && !target.delete()) {
+                            temp.delete();
+                            skipped++;
+                            continue;
+                        }
+                        if (!temp.renameTo(target)) {
+                            temp.delete();
+                            skipped++;
+                            continue;
+                        }
+                        copied++;
+                    }
+                }
+                final int copiedCount = copied;
+                final int skippedCount = skipped;
+                final long copiedBytes = bytes;
+                setStatus("ЭКСПОРТ БИБЛИОТЕК ЗАВЕРШЁН\\n" +
+                    "Каталог: " + destination.getAbsolutePath() + "\\n" +
+                    "Скопировано .dylib: " + copiedCount + "\\n" +
+                    "Пропущено: " + skippedCount + "\\n" +
+                    "Размер: " + formatBytes(copiedBytes) + "\\n" +
+                    "Экспортируются только файлы .dylib; Mach-O не запускаются.");
+            } catch (Exception e) {
+                setStatus("Ошибка экспорта библиотек: " + e.getMessage());
+            }
+        });
     }
 
     private void extractHfsxRootDmg() {
