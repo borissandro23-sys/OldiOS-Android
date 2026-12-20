@@ -13,12 +13,14 @@ namespace {
 constexpr std::uint32_t kMhMagic = 0xfeedfaceu;
 constexpr std::uint32_t kCpuTypeArm = 12u;
 constexpr std::uint32_t kMhExecute = 2u;
+constexpr std::uint32_t kMhDylib = 6u;
 constexpr std::uint32_t kMhDylinker = 7u;
 constexpr std::uint32_t kLcSegment = 0x1u;
 constexpr std::uint32_t kLcThread = 0x4u;
 constexpr std::uint32_t kLcUnixThread = 0x5u;
 constexpr std::uint32_t kLcMain = 0x80000028u;
 constexpr std::uint32_t kLcLoadDylib = 0xcu;
+constexpr std::uint32_t kLcIdDylib = 0xdu;
 constexpr std::uint32_t kLcLoadWeakDylib = 0x80000018u;
 constexpr std::uint32_t kLcDyldInfo = 0x22u;
 constexpr std::uint32_t kLcDyldInfoOnly = 0x80000022u;
@@ -488,10 +490,12 @@ bool load_armv7_executable(const std::vector<std::uint8_t>& file,
                     "image is not a supported ARMv6/ARMv7 Mach-O");
     }
     const bool is_dylinker = candidate.file_type == kMhDylinker;
+    const bool is_dylib = candidate.file_type == kMhDylib;
     if (candidate.file_type != kMhExecute &&
-        !(is_dylinker && options.allow_dylinker_inspection)) {
+        !(is_dylinker && options.allow_dylinker_inspection) &&
+        !(is_dylib && options.allow_dylib_inspection)) {
         return fail(output, error, ImageErrorCode::unsupported_file_type,
-                    "only MH_EXECUTE is executable; MH_DYLINKER requires inspection mode");
+                    "only MH_EXECUTE is executable; MH_DYLINKER and MH_DYLIB require inspection mode");
     }
     if (command_count > command_bytes / 8u ||
         !range_ok(kMachHeaderSize, command_bytes, file.size())) {
@@ -636,10 +640,11 @@ bool load_armv7_executable(const std::vector<std::uint8_t>& file,
                 candidate.thread_states.push_back(state_info);
                 state_position += static_cast<std::size_t>(state_bytes);
             }
-        } else if (command == kLcLoadDylib || command == kLcLoadWeakDylib) {
+        } else if (command == kLcIdDylib ||
+                   command == kLcLoadDylib || command == kLcLoadWeakDylib) {
             if (command_size < kDylibCommandSize) {
                 return fail(output, error, ImageErrorCode::invalid_load_command,
-                            "dylib load command is shorter than its fixed header");
+                            "dylib command is shorter than its fixed header");
             }
             const std::uint32_t name_offset = read_u32(file, position + 8u);
             if (name_offset < kDylibCommandSize || name_offset >= command_size) {
@@ -658,14 +663,22 @@ bool load_armv7_executable(const std::vector<std::uint8_t>& file,
             }
             const std::string install_name(
                 reinterpret_cast<const char*>(file.data() + name_start), name_end - name_start);
-            candidate.dependencies.push_back(install_name);
-            candidate.dylib_dependencies.push_back(DylibDependency{
-                install_name,
-                read_u32(file, position + 12u),
-                read_u32(file, position + 16u),
-                read_u32(file, position + 20u),
-                command == kLcLoadWeakDylib
-            });
+            if (command == kLcIdDylib) {
+                if (!candidate.install_name.empty()) {
+                    return fail(output, error, ImageErrorCode::invalid_load_command,
+                                "duplicate LC_ID_DYLIB command");
+                }
+                candidate.install_name = install_name;
+            } else {
+                candidate.dependencies.push_back(install_name);
+                candidate.dylib_dependencies.push_back(DylibDependency{
+                    install_name,
+                    read_u32(file, position + 12u),
+                    read_u32(file, position + 16u),
+                    read_u32(file, position + 20u),
+                    command == kLcLoadWeakDylib
+                });
+            }
         } else if (command == kLcDyldInfo || command == kLcDyldInfoOnly) {
             if (command_size < kDyldInfoCommandSize) {
                 return fail(output, error, ImageErrorCode::invalid_load_command,
@@ -739,7 +752,7 @@ bool load_armv7_executable(const std::vector<std::uint8_t>& file,
         }
     }
 
-    if (!candidate.has_entry_point && !is_dylinker) {
+    if (!candidate.has_entry_point && !is_dylinker && !is_dylib) {
         std::string message = "no ARM_THREAD_STATE or LC_MAIN entry point was found";
         message += "; LC_THREAD commands=" + std::to_string(thread_command_count);
         message += ", LC_UNIXTHREAD commands=" + std::to_string(unix_thread_command_count);
