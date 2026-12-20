@@ -27,7 +27,11 @@ The Mach-O inspector now:
 - keeps segment indexes aligned with original `LC_SEGMENT` load-command order;
 - reports the number of decoded rebase and bind actions through the JNI inspection report.
 
-These records and path candidates are inspection results only. The code does not check RootFS file existence, map dependent images, apply relocations, resolve symbols, or execute dyld. Threaded bind opcodes are not supported yet.
+These records are inspection results. A new RootFS dylib loader now tries the generated candidates through a caller-supplied file reader, resolves guest symbolic links with `VfsPathResolver`, and parses the first valid `MH_DYLIB`. This establishes file lookup and image validation only. It does not recursively load dependencies, map images into a shared address space, apply relocations, resolve symbols, or execute dyld. Threaded bind opcodes are not supported yet.
+
+## Rootless environment architecture notes
+
+The iDroid rootless-jailbreak design is useful as a separation-of-concerns reference. For OldiOS-Android, keep any future package/bootstrap environment inside the app's private storage and model it as a guest filesystem overlay. Keep package metadata, package installation, tweak injection, and SpringBoard lifecycle as separate subsystems. Do not treat Android root access as a requirement or attempt to modify Android system partitions. This is a future architecture direction only; no jailbreak bootstrap, package manager, tweak loader, or SpringBoard integration is implemented by this change.
 
 ## PortQuarry concepts worth studying
 
@@ -74,8 +78,4 @@ PortQuarry is GPL-3.0-or-later according to its repository license. Before copyi
 
 ## Immediate next task
 
-Create a read-only comparison table for:
-- PortQuarry: `runtime/src/process.rs`, `runtime/src/firmware.rs`, Mach IPC modules, and its ARM CPU crate.
-- OldiOS-Android: `src/ikernel6/image.cpp`, `include/ikernel6/image.hpp`, `src/ikernel6/runner.cpp`, JNI bridge, and current firmware/shared-cache inspection code.
-
-The comparison must identify concrete missing interfaces and tests before implementation begins.
+Connect the new `DylibFileReader` to the Android app's extracted RootFS directory through a bounded, read-only JNI bridge. Then add recursive dependency-graph discovery with cycle detection and a compact report of found/missing images. Keep image mapping, rebasing, binding, and execution as separate later milestones.
