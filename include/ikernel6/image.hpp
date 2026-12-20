@@ -20,8 +20,10 @@ struct ImageLoadOptions {
     // ARMv6 apps can run on ARMv7 hardware, but their instruction set needs
     // separate runtime checks. Keep this explicit instead of silently accepting it.
     bool allow_armv6{true};
-    // Permit MH_DYLINKER for structural inspection only; execution remains MH_EXECUTE-only.
+    // Permit MH_DYLINKER for structural inspection only.
     bool allow_dylinker_inspection{false};
+    // Permit MH_DYLIB for structural inspection only; this does not resolve or map dependencies.
+    bool allow_dylib_inspection{false};
 };
 
 enum class ImageErrorCode {
@@ -119,6 +121,7 @@ struct LoadedImage {
     std::uint32_t file_type{};
     std::uint32_t flags{};
     std::vector<LoadedSegment> segments;
+    std::string install_name; // LC_ID_DYLIB identity for MH_DYLIB images.
     std::vector<std::string> dependencies; // Compatibility list of install names.
     std::vector<DylibDependency> dylib_dependencies;
     Armv7Context initial_context{};
@@ -138,8 +141,8 @@ struct LoadedImage {
 };
 
 // Parses a 32-bit little-endian ARM Mach-O image and builds a validated
-// segment map. MH_DYLINKER is opt-in and inspection-only. This does not apply
-// dyld rebases/binds and does not execute guest instructions.
+// segment map. MH_DYLINKER and MH_DYLIB are opt-in inspection-only types.
+// This does not resolve dependencies, apply dyld rebases/binds, or execute code.
 bool load_armv7_executable(const std::vector<std::uint8_t>& file,
                            LoadedImage& output,
                            ImageLoadError& error,
