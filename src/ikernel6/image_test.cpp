@@ -135,6 +135,42 @@ int main() {
     assert(image.main_entryoff == 0x1000u);
     assert(image.thread_states.empty());
 
+    // MH_DYLIB is inspection-only and exposes its LC_ID_DYLIB identity.
+    auto standalone_dylib = file;
+    constexpr std::size_t id_command_offset = 28u + 56u * 2u;
+    const char dylib_id[] = "/usr/lib/libSystem.B.dylib";
+    constexpr std::size_t id_name_offset = 24u;
+    const std::size_t id_command_size =
+        (id_name_offset + sizeof(dylib_id) + 3u) & ~std::size_t{3u};
+    standalone_dylib.insert(
+        standalone_dylib.begin() + static_cast<std::ptrdiff_t>(id_command_offset),
+        id_command_size, 0u);
+    put32(standalone_dylib, 12u, 6u); // MH_DYLIB
+    put32(standalone_dylib, 16u, 3u);
+    put32(standalone_dylib, 20u,
+          static_cast<std::uint32_t>(56u * 2u + id_command_size));
+    put32(standalone_dylib, id_command_offset, 0xdu); // LC_ID_DYLIB
+    put32(standalone_dylib, id_command_offset + 4u,
+          static_cast<std::uint32_t>(id_command_size));
+    put32(standalone_dylib, id_command_offset + 8u, id_name_offset);
+    put32(standalone_dylib, id_command_offset + 12u, 123u);
+    put32(standalone_dylib, id_command_offset + 16u, 0x00010002u);
+    put32(standalone_dylib, id_command_offset + 20u, 0x00010000u);
+    for (std::size_t i = 0; i < sizeof(dylib_id); ++i) {
+        standalone_dylib[id_command_offset + id_name_offset + i] =
+            static_cast<std::uint8_t>(dylib_id[i]);
+    }
+    assert(!ikernel6::load_armv7_executable(standalone_dylib, image, error));
+    assert(error.code == ikernel6::ImageErrorCode::unsupported_file_type);
+    ikernel6::ImageLoadOptions dylib_options{};
+    dylib_options.allow_dylib_inspection = true;
+    assert(ikernel6::load_armv7_executable(
+        standalone_dylib, image, error, dylib_options));
+    assert(image.file_type == 6u);
+    assert(image.install_name == dylib_id);
+    assert(!image.has_entry_point && !image.has_initial_context);
+    assert(image.segments.size() == 2u);
+
     // Dylib load commands retain install names, versions and weak-link metadata.
     auto with_dylib = file;
     constexpr std::size_t command_bytes = 56u * 2u + 8u + 8u + 17u * 4u;
