@@ -171,6 +171,34 @@ int main() {
     assert(!image.has_entry_point && !image.has_initial_context);
     assert(image.segments.size() == 2u);
 
+    // LC_RPATH is retained for later @rpath expansion by the dependency resolver.
+    auto with_rpath = file;
+    const char rpath_value[] = "@loader_path/Frameworks";
+    constexpr std::size_t rpath_string_offset = 12u;
+    const std::size_t rpath_command_size =
+        (rpath_string_offset + sizeof(rpath_value) + 3u) & ~std::size_t{3u};
+    constexpr std::size_t rpath_command_offset = 28u + 56u * 2u + 8u + 8u + 17u * 4u;
+    with_rpath.insert(
+        with_rpath.begin() + static_cast<std::ptrdiff_t>(rpath_command_offset),
+        rpath_command_size, 0u);
+    put32(with_rpath, 16u, 4u);
+    put32(with_rpath, 20u,
+          static_cast<std::uint32_t>(56u * 2u + 8u + 8u + 17u * 4u +
+                                     rpath_command_size));
+    put32(with_rpath, 28u + 32u, 0x1000u +
+          static_cast<std::uint32_t>(rpath_command_size)); // shifted __TEXT fileoff
+    put32(with_rpath, rpath_command_offset, 0x8000001cu); // LC_RPATH
+    put32(with_rpath, rpath_command_offset + 4u,
+          static_cast<std::uint32_t>(rpath_command_size));
+    put32(with_rpath, rpath_command_offset + 8u, rpath_string_offset);
+    for (std::size_t i = 0; i < sizeof(rpath_value); ++i) {
+        with_rpath[rpath_command_offset + rpath_string_offset + i] =
+            static_cast<std::uint8_t>(rpath_value[i]);
+    }
+    assert(ikernel6::load_armv7_executable(with_rpath, image, error));
+    assert(image.rpaths.size() == 1u);
+    assert(image.rpaths[0] == rpath_value);
+
     // Dylib load commands retain install names, versions and weak-link metadata.
     auto with_dylib = file;
     constexpr std::size_t command_bytes = 56u * 2u + 8u + 8u + 17u * 4u;
