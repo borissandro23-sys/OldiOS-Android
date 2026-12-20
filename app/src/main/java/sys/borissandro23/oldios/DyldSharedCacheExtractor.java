@@ -230,7 +230,7 @@ public final class DyldSharedCacheExtractor {
                 if (b.length < 48) throw new IOException("Short LC_DYLD_INFO");
                 for (int p = 8; p < 48; p += 8) {
                     long off = u32(b, p), size = u32(b, p + 4);
-                    long replacement = size == 0 ? 0 : linked.put(read(in, off, checkedInt(size, MAX_IMAGE_SIZE)));
+                    long replacement = size == 0 ? 0 : linkBase + linkBase + linked.put(read(in, off, checkedInt(size, MAX_IMAGE_SIZE)));
                     put32(b, p, replacement);
                 }
             } else if (command.type == 0x26 || command.type == 0x29 ||
@@ -250,8 +250,8 @@ public final class DyldSharedCacheExtractor {
                     throw new IOException("Invalid symbol/string table range");
                 byte[] symbols = read(in, symoff, (int)(nsyms * 12));
                 byte[] strings = read(in, stroff, checkedInt(strsize, MAX_IMAGE_SIZE));
-                long newSymbols = linked.put(symbols);
-                long newStrings = linked.put(strings);
+                long newSymbols = linkBase + linked.put(symbols);
+                long newStrings = linkBase + linked.put(strings);
                 put32(b, 8, newSymbols); put32(b, 16, newStrings);
             } else if (command.type == LC_DYSYMTAB) {
                 if (b.length < 80) throw new IOException("Short LC_DYSYMTAB");
@@ -259,7 +259,7 @@ public final class DyldSharedCacheExtractor {
                 if (indirectCount > 4_000_000 || indirectCount * 4 > MAX_IMAGE_SIZE)
                     throw new IOException("Indirect symbol table too large");
                 if (indirectCount != 0) {
-                    long newOffset = linked.put(read(in, indirectOffset,
+                    long newOffset = linkBase + linked.put(read(in, indirectOffset,
                         (int)(indirectCount * 4)));
                     put32(b, 56, newOffset);
                 } else put32(b, 56, 0);
