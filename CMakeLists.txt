@@ -57,6 +57,11 @@ target_link_libraries(ikernel6-image-test PRIVATE ikernel6_core)
 target_compile_options(ikernel6-image-test PRIVATE -Wall -Wextra -Wpedantic -UNDEBUG)
 add_test(NAME ikernel6-image-test COMMAND ikernel6-image-test)
 
+add_executable(ikernel6-dylib-resolver-test src/ikernel6/dylib_resolver_test.cpp)
+target_link_libraries(ikernel6-dylib-resolver-test PRIVATE ikernel6_core)
+target_compile_options(ikernel6-dylib-resolver-test PRIVATE -Wall -Wextra -Wpedantic -UNDEBUG)
+add_test(NAME ikernel6-dylib-resolver-test COMMAND ikernel6-dylib-resolver-test)
+
 add_executable(ikernel6-vfs-test src/ikernel6/vfs_test.cpp)
 target_link_libraries(ikernel6-vfs-test PRIVATE ikernel6_core)
 target_compile_options(ikernel6-vfs-test PRIVATE -Wall -Wextra -Wpedantic -UNDEBUG)
