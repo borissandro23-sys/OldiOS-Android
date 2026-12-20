@@ -945,6 +945,26 @@ public class MainActivity extends Activity {
     }
 
 
+    private void inspectSharedCacheBackedImage() {
+        File root = new File(getFilesDir(), "firmware/rootfs-extracted");
+        File cache = new File(root,
+            "System/Library/Caches/com.apple.dyld/dyld_shared_cache_armv7");
+        if (!cache.isFile()) {
+            setStatus("Shared Cache не найден. Сначала расшифруй DMG и извлеки HFSX RootFS.");
+            return;
+        }
+        setStatus("Читаю Mach-O напрямую из Shared Cache…");
+        worker.execute(() -> {
+            try (DyldSharedCacheBackedReader reader =
+                     new DyldSharedCacheBackedReader(cache)) {
+                String report = reader.inspectImage("/usr/lib/libSystem.B.dylib");
+                setStatus(report);
+            } catch (Exception e) {
+                setStatus("Ошибка прямого чтения Shared Cache: " + e.getMessage());
+            }
+        });
+    }
+
     private void extractDyldSharedCache() {
         File root = new File(getFilesDir(), "firmware/rootfs-extracted");
         File cache = new File(root,
