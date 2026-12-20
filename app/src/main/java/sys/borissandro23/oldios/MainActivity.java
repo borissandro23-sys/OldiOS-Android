@@ -238,6 +238,7 @@ public class MainActivity extends Activity {
             button(actions, "Извлечь HFSX (файлы и папки)", v -> extractHfsxRootDmg());
             button(actions, "Экспортировать dylib в Android/media", v -> exportLibrariesToMedia());
             button(actions, "Извлечь dyld Shared Cache", v -> extractDyldSharedCache());
+            button(actions, "Проверить образ напрямую в Shared Cache", v -> inspectSharedCacheBackedImage());
             button(actions, "Остановить извлечение", v -> requestStopHfsxExtraction());
             button(actions, "Скопировать отчёт извлечения", v -> copyHfsxExtractionReport());
             button(actions, "Скопировать полный отчёт HFSX", v -> copyFullHfsxExtractionReport());
