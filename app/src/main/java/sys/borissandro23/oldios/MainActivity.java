@@ -972,17 +972,25 @@ public class MainActivity extends Activity {
             int skipped = 0;
             long bytes = 0;
             java.util.ArrayDeque<File> pending = new java.util.ArrayDeque<>();
+            java.util.HashSet<String> visitedDirectories = new java.util.HashSet<>();
             pending.push(root);
             String rootPath;
             try {
                 rootPath = root.getCanonicalPath() + File.separator;
                 while (!pending.isEmpty()) {
                     File directory = pending.pop();
+                    String directoryPath = directory.getCanonicalPath();
+                    if (!directoryPath.startsWith(rootPath) || !visitedDirectories.add(directoryPath)) {
+                        skipped++;
+                        continue;
+                    }
                     File[] entries = directory.listFiles();
                     if (entries == null) { skipped++; continue; }
                     for (File entry : entries) {
                         if (entry.isDirectory()) {
-                            pending.push(entry);
+                            String childPath = entry.getCanonicalPath();
+                            if (childPath.startsWith(rootPath)) pending.push(entry);
+                            else skipped++;
                             continue;
                         }
                         if (!entry.isFile() || !entry.getName().toLowerCase(java.util.Locale.US).endsWith(".dylib")) {
