@@ -100,6 +100,7 @@ Java_sys_borissandro23_oldios_NativeRuntime_inspectExecutableNative(
         ikernel6::ImageLoadError error{};
         ikernel6::ImageLoadOptions options{};
         options.allow_dylinker_inspection = true;
+        options.allow_dylib_inspection = true;
         if (!ikernel6::load_armv7_executable(bytes, image, error, options)) {
             return make_string(env, std::string("Mach-O отклонён: ") + error.message);
         }
@@ -111,7 +112,10 @@ Java_sys_borissandro23_oldios_NativeRuntime_inspectExecutableNative(
 
         std::ostringstream report;
         report << "✓ Mach-O принят загрузчиком ikernel-6\n"
-               << "Тип образа: " << (image.file_type == 7u ? "MH_DYLINKER (inspection-only)" : "MH_EXECUTE") << "\n"
+               << "Тип образа: "
+               << (image.file_type == 7u ? "MH_DYLINKER (inspection-only)" :
+                   image.file_type == 6u ? "MH_DYLIB (inspection-only)" : "MH_EXECUTE")
+               << "\n"
                << "Архитектура: " << arm_name(image.cpu_subtype) << "\n";
         if (image.has_entry_point) {
             report << "Точка входа: 0x" << std::hex << image.entry_address << std::dec << "\n";
@@ -121,7 +125,11 @@ Java_sys_borissandro23_oldios_NativeRuntime_inspectExecutableNative(
         report << "Сегментов: " << image.segments.size() << "\n"
                << "Выделено виртуальной памяти: " << mapped_bytes / 1024u << " КБ\n"
                << "Зависимостей dylib: " << image.dependencies.size() << "\n"
-               << "Метаданные dyld: " << (image.has_dyld_info ? "есть" : "нет") << "\n\n"
+               << "Метаданные dyld: " << (image.has_dyld_info ? "есть" : "нет") << "\n"
+               << "Rebase-записей: " << image.rebase_actions.size() << "\n"
+               << "Bind-записей: " << image.bind_actions.size() << "\n"
+               << "Weak-bind-записей: " << image.weak_bind_actions.size() << "\n"
+               << "Lazy-bind-записей: " << image.lazy_bind_actions.size() << "\n\n"
                << "АУДИТ LOAD COMMANDS\n"
                << "LC_THREAD: " << (image.thread_command_count - image.unix_thread_command_count) << "\n"
                << "LC_UNIXTHREAD: " << image.unix_thread_command_count << "\n"
@@ -143,6 +151,13 @@ Java_sys_borissandro23_oldios_NativeRuntime_inspectExecutableNative(
                        << ", SP=0x" << image.initial_context.reg(13) << std::dec;
             }
             report << "\n";
+        }
+        if (!image.install_name.empty()) {
+            report << "LC_ID_DYLIB: " << image.install_name << "\n";
+        }
+        report << "LC_RPATH entries: " << image.rpaths.size() << "\n";
+        for (const auto& rpath : image.rpaths) {
+            report << "  " << rpath << "\n";
         }
         report << "\nСегменты:\n";
 

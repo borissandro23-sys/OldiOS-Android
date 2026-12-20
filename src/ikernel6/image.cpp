@@ -13,12 +13,15 @@ namespace {
 constexpr std::uint32_t kMhMagic = 0xfeedfaceu;
 constexpr std::uint32_t kCpuTypeArm = 12u;
 constexpr std::uint32_t kMhExecute = 2u;
+constexpr std::uint32_t kMhDylib = 6u;
 constexpr std::uint32_t kMhDylinker = 7u;
 constexpr std::uint32_t kLcSegment = 0x1u;
 constexpr std::uint32_t kLcThread = 0x4u;
 constexpr std::uint32_t kLcUnixThread = 0x5u;
 constexpr std::uint32_t kLcMain = 0x80000028u;
 constexpr std::uint32_t kLcLoadDylib = 0xcu;
+constexpr std::uint32_t kLcIdDylib = 0xdu;
+constexpr std::uint32_t kLcRpath = 0x8000001cu;
 constexpr std::uint32_t kLcLoadWeakDylib = 0x80000018u;
 constexpr std::uint32_t kLcDyldInfo = 0x22u;
 constexpr std::uint32_t kLcDyldInfoOnly = 0x80000022u;
@@ -38,6 +41,7 @@ const char* load_command_name(std::uint32_t command) noexcept {
         case 0x5u: return "LC_UNIXTHREAD";
         case 0xcu: return "LC_LOAD_DYLIB";
         case 0xdu: return "LC_ID_DYLIB";
+        case 0x8000001cu: return "LC_RPATH";
         case 0x22u: return "LC_DYLD_INFO";
         case 0x80000018u: return "LC_LOAD_WEAK_DYLIB";
         case 0x80000028u: return "LC_MAIN";
@@ -109,6 +113,353 @@ bool segment_contains(const LoadedSegment& segment,
     return end >= relative && end <= segment.vm_size;
 }
 
+bool read_uleb128(const std::vector<std::uint8_t>& bytes,
+                  std::size_t end,
+                  std::size_t& position,
+                  std::uint64_t& value) noexcept {
+    value = 0;
+    unsigned shift = 0;
+    for (unsigned count = 0; count < 10u; ++count) {
+        if (position >= end) {
+            return false;
+        }
+        const std::uint8_t byte = bytes[position++];
+        const std::uint64_t payload = byte & 0x7fu;
+        if (shift == 63u && payload > 1u) {
+            return false;
+        }
+        if (shift > 63u && payload != 0u) {
+            return false;
+        }
+        value |= payload << shift;
+        if ((byte & 0x80u) == 0) {
+            return true;
+        }
+        shift += 7u;
+    }
+    return false;
+}
+
+bool decode_rebase_stream(const std::vector<std::uint8_t>& file,
+                          const DyldDataRange& range,
+                          const std::vector<LoadedSegment>& segments,
+                          std::vector<DyldRebaseAction>& actions) {
+    constexpr std::size_t kMaxRebaseActions = 1000000u;
+    constexpr std::uint8_t kOpcodeMask = 0xf0u;
+    constexpr std::uint8_t kImmediateMask = 0x0fu;
+    constexpr std::uint8_t kDone = 0x00u;
+    constexpr std::uint8_t kSetType = 0x10u;
+    constexpr std::uint8_t kSetSegmentAndOffset = 0x20u;
+    constexpr std::uint8_t kAddAddress = 0x30u;
+    constexpr std::uint8_t kAddAddressScaled = 0x40u;
+    constexpr std::uint8_t kDoRebaseImmediate = 0x50u;
+    constexpr std::uint8_t kDoRebaseUleb = 0x60u;
+    constexpr std::uint8_t kDoRebaseAddAddress = 0x70u;
+    constexpr std::uint8_t kDoRebaseUlebSkipping = 0x80u;
+
+    if (range.size == 0u) {
+        return true;
+    }
+    std::size_t position = range.file_offset;
+    const std::size_t end = position + range.size;
+    std::uint8_t type = 0;
+    std::uint64_t segment_index = 0;
+    std::uint64_t segment_offset = 0;
+    bool segment_is_set = false;
+
+    const auto read_uleb = [&](std::uint64_t& value) {
+        return read_uleb128(file, end, position, value);
+    };
+    const auto emit = [&]() {
+        if (!segment_is_set || segment_index >= segments.size() ||
+            type < 1u || type > 3u || actions.size() >= kMaxRebaseActions) {
+            return false;
+        }
+        const auto& segment = segments[static_cast<std::size_t>(segment_index)];
+        constexpr std::uint64_t width = 4u;
+        if (segment_offset > segment.vm_size ||
+            width > static_cast<std::uint64_t>(segment.vm_size) - segment_offset ||
+            segment_offset > std::numeric_limits<std::uint32_t>::max()) {
+            return false;
+        }
+        actions.push_back(DyldRebaseAction{
+            static_cast<DyldRebaseType>(type),
+            static_cast<std::uint32_t>(segment_index),
+            static_cast<std::uint32_t>(segment_offset)
+        });
+        return true;
+    };
+    const auto add_offset = [&](std::uint64_t amount) {
+        if (amount > std::numeric_limits<std::uint64_t>::max() - segment_offset) {
+            return false;
+        }
+        segment_offset += amount;
+        return true;
+    };
+
+    while (position < end) {
+        const std::uint8_t byte = file[position++];
+        const std::uint8_t opcode = byte & kOpcodeMask;
+        const std::uint8_t immediate = byte & kImmediateMask;
+        std::uint64_t operand = 0;
+        switch (opcode) {
+            case kDone:
+                return true;
+            case kSetType:
+                if (immediate < 1u || immediate > 3u) return false;
+                type = immediate;
+                break;
+            case kSetSegmentAndOffset:
+                if (immediate >= segments.size() || !read_uleb(operand)) return false;
+                segment_index = immediate;
+                segment_offset = operand;
+                segment_is_set = true;
+                break;
+            case kAddAddress:
+                if (!read_uleb(operand) || !add_offset(operand)) return false;
+                break;
+            case kAddAddressScaled:
+                if (!add_offset(static_cast<std::uint64_t>(immediate) * 4u)) return false;
+                break;
+            case kDoRebaseImmediate:
+                for (std::uint8_t i = 0; i < immediate; ++i) {
+                    if (!emit() || !add_offset(4u)) return false;
+                }
+                break;
+            case kDoRebaseUleb:
+                if (!read_uleb(operand) || operand > kMaxRebaseActions - actions.size()) return false;
+                for (std::uint64_t i = 0; i < operand; ++i) {
+                    if (!emit() || !add_offset(4u)) return false;
+                }
+                break;
+            case kDoRebaseAddAddress:
+                if (!emit() || !read_uleb(operand) ||
+                    operand > std::numeric_limits<std::uint64_t>::max() - 4u ||
+                    !add_offset(4u + operand)) return false;
+                break;
+            case kDoRebaseUlebSkipping: {
+                std::uint64_t count = 0;
+                std::uint64_t skip = 0;
+                if (!read_uleb(count) || !read_uleb(skip) ||
+                    count > kMaxRebaseActions - actions.size() ||
+                    skip > std::numeric_limits<std::uint64_t>::max() - 4u) return false;
+                for (std::uint64_t i = 0; i < count; ++i) {
+                    if (!emit() || !add_offset(4u + skip)) return false;
+                }
+                break;
+            }
+            default:
+                return false;
+        }
+    }
+    return false; // A non-empty stream must terminate with REBASE_OPCODE_DONE.
+}
+
+bool read_sleb128(const std::vector<std::uint8_t>& bytes,
+                  std::size_t end,
+                  std::size_t& position,
+                  std::int64_t& value) noexcept {
+    std::uint64_t raw = 0;
+    unsigned shift = 0;
+    for (unsigned count = 0; count < 10u; ++count) {
+        if (position >= end) {
+            return false;
+        }
+        const std::uint8_t byte = bytes[position++];
+        const std::uint64_t payload = byte & 0x7fu;
+        if (shift == 63u && payload != 0u && payload != 0x7fu) {
+            return false;
+        }
+        if (shift < 64u) {
+            raw |= payload << shift;
+        } else if (payload != 0u && payload != 0x7fu) {
+            return false;
+        }
+        shift += 7u;
+        if ((byte & 0x80u) == 0) {
+            if (shift < 64u && (byte & 0x40u) != 0) {
+                raw |= (~std::uint64_t{0}) << shift;
+            }
+            value = static_cast<std::int64_t>(raw);
+            return true;
+        }
+    }
+    return false;
+}
+
+bool decode_bind_stream(const std::vector<std::uint8_t>& file,
+                        const DyldDataRange& range,
+                        const std::vector<LoadedSegment>& segments,
+                        std::vector<DyldBindAction>& actions,
+                        bool lazy_stream) {
+    constexpr std::size_t kMaxBindActions = 65536u;
+    constexpr std::size_t kMaxSymbolNameBytes = 1024u;
+    constexpr std::uint8_t kOpcodeMask = 0xf0u;
+    constexpr std::uint8_t kImmediateMask = 0x0fu;
+    constexpr std::uint8_t kDone = 0x00u;
+    constexpr std::uint8_t kSetOrdinalImmediate = 0x10u;
+    constexpr std::uint8_t kSetOrdinalUleb = 0x20u;
+    constexpr std::uint8_t kSetSpecialOrdinal = 0x30u;
+    constexpr std::uint8_t kSetSymbol = 0x40u;
+    constexpr std::uint8_t kSetType = 0x50u;
+    constexpr std::uint8_t kSetAddend = 0x60u;
+    constexpr std::uint8_t kSetSegmentAndOffset = 0x70u;
+    constexpr std::uint8_t kAddAddress = 0x80u;
+    constexpr std::uint8_t kDoBind = 0x90u;
+    constexpr std::uint8_t kDoBindAddAddress = 0xa0u;
+    constexpr std::uint8_t kDoBindAddAddressScaled = 0xb0u;
+    constexpr std::uint8_t kDoBindUlebSkipping = 0xc0u;
+
+    if (range.size == 0u) {
+        return true;
+    }
+    std::size_t position = range.file_offset;
+    const std::size_t end = position + range.size;
+    std::int32_t ordinal = 0;
+    std::uint8_t type = 1u;
+    std::uint8_t symbol_flags = 0;
+    std::string symbol_name;
+    std::int64_t addend = 0;
+    std::uint64_t segment_index = 0;
+    std::uint64_t segment_offset = 0;
+    bool segment_is_set = false;
+    bool symbol_is_set = false;
+
+    const auto reset_state = [&]() {
+        ordinal = 0;
+        type = 1u;
+        symbol_flags = 0;
+        symbol_name.clear();
+        addend = 0;
+        segment_index = 0;
+        segment_offset = 0;
+        segment_is_set = false;
+        symbol_is_set = false;
+    };
+    const auto read_uleb = [&](std::uint64_t& value) {
+        return read_uleb128(file, end, position, value);
+    };
+    const auto emit = [&]() {
+        if (!segment_is_set || !symbol_is_set || segment_index >= segments.size() ||
+            type < 1u || type > 3u || actions.size() >= kMaxBindActions) {
+            return false;
+        }
+        const auto& segment = segments[static_cast<std::size_t>(segment_index)];
+        constexpr std::uint64_t width = 4u;
+        if (!segment.mapped || segment_offset > segment.vm_size ||
+            width > static_cast<std::uint64_t>(segment.vm_size) - segment_offset ||
+            segment_offset > std::numeric_limits<std::uint32_t>::max()) {
+            return false;
+        }
+        actions.push_back(DyldBindAction{
+            static_cast<DyldRebaseType>(type), ordinal, symbol_flags, symbol_name,
+            addend, static_cast<std::uint32_t>(segment_index),
+            static_cast<std::uint32_t>(segment_offset)
+        });
+        return true;
+    };
+    const auto add_offset = [&](std::uint64_t amount) {
+        if (amount > std::numeric_limits<std::uint64_t>::max() - segment_offset) {
+            return false;
+        }
+        segment_offset += amount;
+        return true;
+    };
+
+    while (position < end) {
+        const std::uint8_t byte = file[position++];
+        const std::uint8_t opcode = byte & kOpcodeMask;
+        const std::uint8_t immediate = byte & kImmediateMask;
+        std::uint64_t operand = 0;
+        switch (opcode) {
+            case kDone:
+                if (!lazy_stream) {
+                    return true;
+                }
+                reset_state();
+                if (position == end) {
+                    return true;
+                }
+                break;
+            case kSetOrdinalImmediate:
+                ordinal = immediate;
+                break;
+            case kSetOrdinalUleb:
+                if (!read_uleb(operand) ||
+                    operand > static_cast<std::uint64_t>(std::numeric_limits<std::int32_t>::max())) {
+                    return false;
+                }
+                ordinal = static_cast<std::int32_t>(operand);
+                break;
+            case kSetSpecialOrdinal:
+                ordinal = immediate == 0u
+                    ? 0 : static_cast<std::int32_t>(immediate) -
+                        ((immediate & 0x08u) != 0u ? 16 : 0);
+                break;
+            case kSetSymbol: {
+                const std::size_t name_start = position;
+                while (position < end && file[position] != 0u) {
+                    ++position;
+                }
+                if (position == end || position == name_start ||
+                    position - name_start > kMaxSymbolNameBytes) {
+                    return false;
+                }
+                symbol_name.assign(
+                    reinterpret_cast<const char*>(file.data() + name_start),
+                    position - name_start);
+                ++position; // NUL terminator
+                symbol_flags = immediate;
+                symbol_is_set = true;
+                break;
+            }
+            case kSetType:
+                if (immediate < 1u || immediate > 3u) return false;
+                type = immediate;
+                break;
+            case kSetAddend:
+                if (!read_sleb128(file, end, position, addend)) return false;
+                break;
+            case kSetSegmentAndOffset:
+                if (immediate >= segments.size() || !read_uleb(operand)) return false;
+                segment_index = immediate;
+                segment_offset = operand;
+                segment_is_set = true;
+                break;
+            case kAddAddress:
+                if (!read_uleb(operand) || !add_offset(operand)) return false;
+                break;
+            case kDoBind:
+                if (!emit() || !add_offset(4u)) return false;
+                break;
+            case kDoBindAddAddress:
+                if (!emit() || !read_uleb(operand) ||
+                    operand > std::numeric_limits<std::uint64_t>::max() - 4u ||
+                    !add_offset(4u + operand)) return false;
+                break;
+            case kDoBindAddAddressScaled:
+                if (!emit() ||
+                    !add_offset(4u + static_cast<std::uint64_t>(immediate) * 4u)) return false;
+                break;
+            case kDoBindUlebSkipping: {
+                std::uint64_t count = 0;
+                std::uint64_t skip = 0;
+                if (!read_uleb(count) || !read_uleb(skip) ||
+                    count > kMaxBindActions - actions.size() ||
+                    skip > std::numeric_limits<std::uint64_t>::max() - 4u) return false;
+                for (std::uint64_t i = 0; i < count; ++i) {
+                    if (!emit() || !add_offset(4u + skip)) return false;
+                }
+                break;
+            }
+            default:
+                // Threaded binds and unknown opcodes are intentionally unsupported.
+                return false;
+        }
+    }
+    return false; // A non-empty bind stream must terminate with DONE.
+}
+
 } // namespace
 
 bool load_armv7_executable(const std::vector<std::uint8_t>& file,
@@ -141,10 +492,12 @@ bool load_armv7_executable(const std::vector<std::uint8_t>& file,
                     "image is not a supported ARMv6/ARMv7 Mach-O");
     }
     const bool is_dylinker = candidate.file_type == kMhDylinker;
+    const bool is_dylib = candidate.file_type == kMhDylib;
     if (candidate.file_type != kMhExecute &&
-        !(is_dylinker && options.allow_dylinker_inspection)) {
+        !(is_dylinker && options.allow_dylinker_inspection) &&
+        !(is_dylib && options.allow_dylib_inspection)) {
         return fail(output, error, ImageErrorCode::unsupported_file_type,
-                    "only MH_EXECUTE is executable; MH_DYLINKER requires inspection mode");
+                    "only MH_EXECUTE is executable; MH_DYLINKER and MH_DYLIB require inspection mode");
     }
     if (command_count > command_bytes / 8u ||
         !range_ok(kMachHeaderSize, command_bytes, file.size())) {
@@ -289,10 +642,34 @@ bool load_armv7_executable(const std::vector<std::uint8_t>& file,
                 candidate.thread_states.push_back(state_info);
                 state_position += static_cast<std::size_t>(state_bytes);
             }
-        } else if (command == kLcLoadDylib || command == kLcLoadWeakDylib) {
+        } else if (command == kLcRpath) {
+            if (command_size < 12u) {
+                return fail(output, error, ImageErrorCode::invalid_load_command,
+                            "LC_RPATH is shorter than its fixed header");
+            }
+            const std::uint32_t path_offset = read_u32(file, position + 8u);
+            if (path_offset < 12u || path_offset >= command_size) {
+                return fail(output, error, ImageErrorCode::invalid_load_command,
+                            "LC_RPATH string offset is outside its command");
+            }
+            const std::size_t path_start = position + path_offset;
+            const std::size_t path_limit = position + command_size;
+            std::size_t path_end = path_start;
+            while (path_end < path_limit && file[path_end] != 0u) {
+                ++path_end;
+            }
+            if (path_end == path_start || path_end == path_limit) {
+                return fail(output, error, ImageErrorCode::invalid_load_command,
+                            "LC_RPATH path is empty or not NUL-terminated");
+            }
+            candidate.rpaths.emplace_back(
+                reinterpret_cast<const char*>(file.data() + path_start),
+                path_end - path_start);
+        } else if (command == kLcIdDylib ||
+                   command == kLcLoadDylib || command == kLcLoadWeakDylib) {
             if (command_size < kDylibCommandSize) {
                 return fail(output, error, ImageErrorCode::invalid_load_command,
-                            "dylib load command is shorter than its fixed header");
+                            "dylib command is shorter than its fixed header");
             }
             const std::uint32_t name_offset = read_u32(file, position + 8u);
             if (name_offset < kDylibCommandSize || name_offset >= command_size) {
@@ -309,22 +686,50 @@ bool load_armv7_executable(const std::vector<std::uint8_t>& file,
                 return fail(output, error, ImageErrorCode::invalid_load_command,
                             "dylib path is empty or not NUL-terminated");
             }
-            candidate.dependencies.emplace_back(
+            const std::string install_name(
                 reinterpret_cast<const char*>(file.data() + name_start), name_end - name_start);
+            if (command == kLcIdDylib) {
+                if (!candidate.install_name.empty()) {
+                    return fail(output, error, ImageErrorCode::invalid_load_command,
+                                "duplicate LC_ID_DYLIB command");
+                }
+                candidate.install_name = install_name;
+            } else {
+                candidate.dependencies.push_back(install_name);
+                candidate.dylib_dependencies.push_back(DylibDependency{
+                    install_name,
+                    read_u32(file, position + 12u),
+                    read_u32(file, position + 16u),
+                    read_u32(file, position + 20u),
+                    command == kLcLoadWeakDylib
+                });
+            }
         } else if (command == kLcDyldInfo || command == kLcDyldInfoOnly) {
             if (command_size < kDyldInfoCommandSize) {
                 return fail(output, error, ImageErrorCode::invalid_load_command,
                             "LC_DYLD_INFO is shorter than its fixed header");
             }
-            // Five offset/size pairs follow the command header: rebase, bind,
-            // weak bind, lazy bind and export trie. Validate every file range.
-            for (std::size_t field = 0; field < 10u; field += 2u) {
-                const std::uint32_t offset = read_u32(file, position + 8u + field * 4u);
-                const std::uint32_t size = read_u32(file, position + 12u + field * 4u);
+            // Five offset/size pairs: rebase, bind, weak bind, lazy bind, export trie.
+            DyldDataRange* ranges[] = {
+                &candidate.dyld_info.rebase,
+                &candidate.dyld_info.bind,
+                &candidate.dyld_info.weak_bind,
+                &candidate.dyld_info.lazy_bind,
+                &candidate.dyld_info.export_trie
+            };
+            for (std::size_t field = 0; field < 5u; ++field) {
+                const std::uint32_t offset = read_u32(file, position + 8u + field * 8u);
+                const std::uint32_t size = read_u32(file, position + 12u + field * 8u);
                 if (size != 0 && !range_ok(offset, size, file.size())) {
                     return fail(output, error, ImageErrorCode::invalid_load_command,
                                 "dyld metadata range extends beyond the file");
                 }
+                ranges[field]->file_offset = offset;
+                ranges[field]->size = size;
+            }
+            if (candidate.has_dyld_info) {
+                return fail(output, error, ImageErrorCode::invalid_load_command,
+                            "duplicate LC_DYLD_INFO command");
             }
             candidate.has_dyld_info = true;
         }
@@ -335,6 +740,17 @@ bool load_armv7_executable(const std::vector<std::uint8_t>& file,
     if (position != commands_end) {
         return fail(output, error, ImageErrorCode::invalid_load_command,
                     "load commands do not consume sizeofcmds exactly");
+    }
+    if (!decode_rebase_stream(file, candidate.dyld_info.rebase,
+                              candidate.segments, candidate.rebase_actions) ||
+        !decode_bind_stream(file, candidate.dyld_info.bind, candidate.segments,
+                            candidate.bind_actions, false) ||
+        !decode_bind_stream(file, candidate.dyld_info.weak_bind, candidate.segments,
+                            candidate.weak_bind_actions, false) ||
+        !decode_bind_stream(file, candidate.dyld_info.lazy_bind, candidate.segments,
+                            candidate.lazy_bind_actions, true)) {
+        return fail(output, error, ImageErrorCode::invalid_load_command,
+                    "dyld rebase or bind opcode stream is malformed or references an invalid segment range");
     }
     candidate.thread_command_count = thread_command_count;
     candidate.unix_thread_command_count = unix_thread_command_count;
@@ -361,7 +777,7 @@ bool load_armv7_executable(const std::vector<std::uint8_t>& file,
         }
     }
 
-    if (!candidate.has_entry_point && !is_dylinker) {
+    if (!candidate.has_entry_point && !is_dylinker && !is_dylib) {
         std::string message = "no ARM_THREAD_STATE or LC_MAIN entry point was found";
         message += "; LC_THREAD commands=" + std::to_string(thread_command_count);
         message += ", LC_UNIXTHREAD commands=" + std::to_string(unix_thread_command_count);
@@ -372,25 +788,32 @@ bool load_armv7_executable(const std::vector<std::uint8_t>& file,
         return fail(output, error, ImageErrorCode::missing_thread_state, message.c_str());
     }
 
-    std::sort(candidate.segments.begin(), candidate.segments.end(),
-              [](const LoadedSegment& left, const LoadedSegment& right) {
-                  return left.vm_address < right.vm_address;
+    // Keep segments in LC_SEGMENT command order: dyld rebase opcodes address
+    // them by that index. Sort a separate pointer list only for overlap checks.
+    std::vector<const LoadedSegment*> segments_by_address;
+    segments_by_address.reserve(candidate.segments.size());
+    for (const auto& segment : candidate.segments) {
+        segments_by_address.push_back(&segment);
+    }
+    std::sort(segments_by_address.begin(), segments_by_address.end(),
+              [](const LoadedSegment* left, const LoadedSegment* right) {
+                  return left->vm_address < right->vm_address;
               });
 
     const LoadedSegment* previous = nullptr;
-    for (const auto& segment : candidate.segments) {
-        if (!segment.mapped || segment.vm_size == 0) {
+    for (const auto* segment : segments_by_address) {
+        if (!segment->mapped || segment->vm_size == 0) {
             continue;
         }
         if (previous != nullptr) {
             const std::uint64_t previous_end =
                 static_cast<std::uint64_t>(previous->vm_address) + previous->vm_size;
-            if (segment.vm_address < previous_end) {
+            if (segment->vm_address < previous_end) {
                 return fail(output, error, ImageErrorCode::overlapping_segments,
                             "mapped Mach-O segments overlap in virtual memory");
             }
         }
-        previous = &segment;
+        previous = segment;
     }
 
     bool executable_segment_found = false;

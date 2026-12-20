@@ -236,6 +236,9 @@ public class MainActivity extends Activity {
             button(actions, "Остановить диагностику", v -> requestStopFullDiagnostics());
             button(actions, "Скопировать полный отчёт", v -> copyFullDiagnosticReport());
             button(actions, "Извлечь HFSX (файлы и папки)", v -> extractHfsxRootDmg());
+            button(actions, "Экспортировать dylib в Android/media", v -> exportLibrariesToMedia());
+            button(actions, "Извлечь dyld Shared Cache", v -> extractDyldSharedCache());
+            button(actions, "Проверить образ напрямую в Shared Cache", v -> inspectSharedCacheBackedImage());
             button(actions, "Остановить извлечение", v -> requestStopHfsxExtraction());
             button(actions, "Скопировать отчёт извлечения", v -> copyHfsxExtractionReport());
             button(actions, "Скопировать полный отчёт HFSX", v -> copyFullHfsxExtractionReport());
@@ -939,6 +942,178 @@ public class MainActivity extends Activity {
             }
         }
         return new File(getFilesDir(), "ResourceForks");
+    }
+
+
+    private void inspectSharedCacheBackedImage() {
+        File root = new File(getFilesDir(), "firmware/rootfs-extracted");
+        File cache = new File(root,
+            "System/Library/Caches/com.apple.dyld/dyld_shared_cache_armv7");
+        if (!cache.isFile()) {
+            setStatus("Shared Cache не найден. Сначала расшифруй DMG и извлеки HFSX RootFS.");
+            return;
+        }
+        setStatus("Читаю Mach-O напрямую из Shared Cache…");
+        worker.execute(() -> {
+            try (DyldSharedCacheBackedReader reader =
+                     new DyldSharedCacheBackedReader(cache)) {
+                String report = reader.inspectImage("/usr/lib/libSystem.B.dylib");
+                setStatus(report);
+            } catch (Exception e) {
+                setStatus("Ошибка прямого чтения Shared Cache: " + e.getMessage());
+            }
+        });
+    }
+
+    private void extractDyldSharedCache() {
+        File root = new File(getFilesDir(), "firmware/rootfs-extracted");
+        File cache = new File(root,
+            "System/Library/Caches/com.apple.dyld/dyld_shared_cache_armv7");
+        if (!cache.isFile()) {
+            setStatus("Shared Cache не найден. Сначала расшифруй DMG и извлеки HFSX RootFS.");
+            return;
+        }
+        File base = null;
+        File[] mediaDirs = getExternalMediaDirs();
+        if (mediaDirs != null) {
+            for (File mediaDir : mediaDirs) {
+                if (mediaDir == null) continue;
+                File candidate = new File(mediaDir, "SharedCache");
+                if ((!candidate.exists() && candidate.mkdirs()) ||
+                    (candidate.isDirectory() && candidate.canWrite())) {
+                    base = candidate;
+                    break;
+                }
+            }
+        }
+        if (base == null) {
+            setStatus("Android/media недоступен. Shared Cache не извлечён.");
+            return;
+        }
+        final File destination = new File(base, "Extracted");
+        final File manifest = new File(base, "manifest.json");
+        final File errors = new File(base, "errors.log");
+        setStatus("Извлекаю образы из dyld_shared_cache_armv7…");
+        worker.execute(() -> {
+            try {
+                DyldSharedCacheExtractor.Result result =
+                    DyldSharedCacheExtractor.extract(cache, destination, manifest, errors);
+                setStatus("ИЗВЛЕЧЕНИЕ SHARED CACHE ЗАВЕРШЕНО\n" +
+                    "Извлечено: " + result.extracted + "\n" +
+                    "Ошибок: " + result.errors + "\n" +
+                    "Каталог: " + destination.getAbsolutePath() + "\n" +
+                    "Manifest: " + manifest.getAbsolutePath() + "\n" +
+                    "Ошибки: " + errors.getAbsolutePath() + "\n" +
+                    "Mach-O только извлечены и проверены по структуре; код не запускался.");
+            } catch (Exception e) {
+                setStatus("Ошибка Shared Cache: " + e.getMessage());
+            }
+        });
+    }
+
+    private void exportLibrariesToMedia() {
+        File root = new File(getFilesDir(), "firmware/rootfs-extracted");
+        if (!root.isDirectory()) {
+            setStatus("Сначала извлеки HFSX RootFS.");
+            return;
+        }
+        File output = null;
+        File[] mediaDirs = getExternalMediaDirs();
+        if (mediaDirs != null) {
+            for (File mediaDir : mediaDirs) {
+                if (mediaDir == null) continue;
+                File candidate = new File(mediaDir, "Libraries");
+                if ((!candidate.exists() && candidate.mkdirs()) ||
+                    (candidate.isDirectory() && candidate.canWrite())) {
+                    output = candidate;
+                    break;
+                }
+            }
+        }
+        if (output == null) {
+            setStatus("Android/media недоступен. Проверь свободное место и разрешения приложения.");
+            return;
+        }
+        final File destination = output;
+        setStatus("Ищу динамические библиотеки в RootFS…");
+        worker.execute(() -> {
+            int copied = 0;
+            int skipped = 0;
+            long bytes = 0;
+            java.util.ArrayDeque<File> pending = new java.util.ArrayDeque<>();
+            java.util.HashSet<String> visitedDirectories = new java.util.HashSet<>();
+            pending.push(root);
+            String rootPath;
+            try {
+                rootPath = root.getCanonicalPath() + File.separator;
+                while (!pending.isEmpty()) {
+                    File directory = pending.pop();
+                    String directoryPath = directory.getCanonicalPath();
+                    if (!directoryPath.startsWith(rootPath) || !visitedDirectories.add(directoryPath)) {
+                        skipped++;
+                        continue;
+                    }
+                    File[] entries = directory.listFiles();
+                    if (entries == null) { skipped++; continue; }
+                    for (File entry : entries) {
+                        if (entry.isDirectory()) {
+                            String childPath = entry.getCanonicalPath();
+                            if (childPath.startsWith(rootPath)) pending.push(entry);
+                            else skipped++;
+                            continue;
+                        }
+                        if (!entry.isFile() || !entry.getName().toLowerCase(java.util.Locale.US).endsWith(".dylib")) {
+                            continue;
+                        }
+                        String canonical = entry.getCanonicalPath();
+                        if (!canonical.startsWith(rootPath)) { skipped++; continue; }
+                        String relative = canonical.substring(rootPath.length());
+                        File target = new File(destination, relative);
+                        File parent = target.getParentFile();
+                        if (parent != null && !parent.isDirectory() && !parent.mkdirs()) {
+                            skipped++;
+                            continue;
+                        }
+                        File temp = new File(target.getParentFile(), target.getName() + ".part");
+                        try (java.io.InputStream in = new java.io.BufferedInputStream(new FileInputStream(entry));
+                             java.io.OutputStream out = new java.io.BufferedOutputStream(new FileOutputStream(temp))) {
+                            byte[] buffer = new byte[128 * 1024];
+                            int n;
+                            while ((n = in.read(buffer)) != -1) {
+                                out.write(buffer, 0, n);
+                                bytes += n;
+                            }
+                        } catch (Exception copyError) {
+                            temp.delete();
+                            skipped++;
+                            continue;
+                        }
+                        if (target.exists() && !target.delete()) {
+                            temp.delete();
+                            skipped++;
+                            continue;
+                        }
+                        if (!temp.renameTo(target)) {
+                            temp.delete();
+                            skipped++;
+                            continue;
+                        }
+                        copied++;
+                    }
+                }
+                final int copiedCount = copied;
+                final int skippedCount = skipped;
+                final long copiedBytes = bytes;
+                setStatus("ЭКСПОРТ БИБЛИОТЕК ЗАВЕРШЁН\\n" +
+                    "Каталог: " + destination.getAbsolutePath() + "\\n" +
+                    "Скопировано .dylib: " + copiedCount + "\\n" +
+                    "Пропущено: " + skippedCount + "\\n" +
+                    "Размер: " + formatBytes(copiedBytes) + "\\n" +
+                    "Экспортируются только файлы .dylib; Mach-O не запускаются.");
+            } catch (Exception e) {
+                setStatus("Ошибка экспорта библиотек: " + e.getMessage());
+            }
+        });
     }
 
     private void extractHfsxRootDmg() {

@@ -20,8 +20,10 @@ struct ImageLoadOptions {
     // ARMv6 apps can run on ARMv7 hardware, but their instruction set needs
     // separate runtime checks. Keep this explicit instead of silently accepting it.
     bool allow_armv6{true};
-    // Permit MH_DYLINKER for structural inspection only; execution remains MH_EXECUTE-only.
+    // Permit MH_DYLINKER for structural inspection only.
     bool allow_dylinker_inspection{false};
+    // Permit MH_DYLIB for structural inspection only; this does not resolve or map dependencies.
+    bool allow_dylib_inspection{false};
 };
 
 enum class ImageErrorCode {
@@ -65,6 +67,49 @@ struct ThreadStateInfo {
     bool is_arm_thread_state{};
 };
 
+struct DylibDependency {
+    std::string install_name;
+    std::uint32_t timestamp{};
+    std::uint32_t current_version{};
+    std::uint32_t compatibility_version{};
+    bool weak{};
+};
+
+struct DyldDataRange {
+    std::uint32_t file_offset{};
+    std::uint32_t size{};
+};
+
+enum class DyldRebaseType : std::uint8_t {
+    pointer = 1,
+    text_absolute32 = 2,
+    text_pcrel32 = 3
+};
+
+struct DyldRebaseAction {
+    DyldRebaseType type{DyldRebaseType::pointer};
+    std::uint32_t segment_index{};
+    std::uint32_t segment_offset{};
+};
+
+struct DyldBindAction {
+    DyldRebaseType type{DyldRebaseType::pointer};
+    std::int32_t dylib_ordinal{};
+    std::uint8_t symbol_flags{};
+    std::string symbol_name;
+    std::int64_t addend{};
+    std::uint32_t segment_index{};
+    std::uint32_t segment_offset{};
+};
+
+struct DyldInfoRanges {
+    DyldDataRange rebase;
+    DyldDataRange bind;
+    DyldDataRange weak_bind;
+    DyldDataRange lazy_bind;
+    DyldDataRange export_trie;
+};
+
 struct LoadedImage {
     std::size_t thread_command_count{};
     std::size_t unix_thread_command_count{};
@@ -76,19 +121,29 @@ struct LoadedImage {
     std::uint32_t file_type{};
     std::uint32_t flags{};
     std::vector<LoadedSegment> segments;
-    std::vector<std::string> dependencies;
+    std::string install_name; // LC_ID_DYLIB identity for MH_DYLIB images.
+    std::vector<std::string> rpaths; // LC_RPATH entries used to expand @rpath dependencies.
+    std::vector<std::string> dependencies; // Compatibility list of install names.
+    std::vector<DylibDependency> dylib_dependencies;
     Armv7Context initial_context{};
     std::uint32_t entry_address{};
     bool has_initial_context{};
     bool has_entry_point{};
     std::uint64_t main_stack_size{};
     bool has_dyld_info{};
+    DyldInfoRanges dyld_info{};
+    // Validated rebase locations. The parser records actions but does not patch memory.
+    std::vector<DyldRebaseAction> rebase_actions;
+    // Bind records are inspection-only; no symbols are resolved or patched.
+    std::vector<DyldBindAction> bind_actions;
+    std::vector<DyldBindAction> weak_bind_actions;
+    std::vector<DyldBindAction> lazy_bind_actions;
     bool requires_dyld{};
 };
 
 // Parses a 32-bit little-endian ARM Mach-O image and builds a validated
-// segment map. MH_DYLINKER is opt-in and inspection-only. This does not apply
-// dyld rebases/binds and does not execute guest instructions.
+// segment map. MH_DYLINKER and MH_DYLIB are opt-in inspection-only types.
+// This does not resolve dependencies, apply dyld rebases/binds, or execute code.
 bool load_armv7_executable(const std::vector<std::uint8_t>& file,
                            LoadedImage& output,
                            ImageLoadError& error,

@@ -35,6 +35,8 @@ add_library(ikernel6_core STATIC
     src/ikernel6/trap.cpp
     src/ikernel6/image.cpp
     src/ikernel6/vfs.cpp
+    src/ikernel6/dylib_resolver.cpp
+    src/ikernel6/dylib_loader.cpp
 )
 target_include_directories(ikernel6_core PUBLIC include)
 target_compile_options(ikernel6_core PRIVATE -Wall -Wextra -Wpedantic)
@@ -55,6 +57,16 @@ add_executable(ikernel6-image-test src/ikernel6/image_test.cpp)
 target_link_libraries(ikernel6-image-test PRIVATE ikernel6_core)
 target_compile_options(ikernel6-image-test PRIVATE -Wall -Wextra -Wpedantic -UNDEBUG)
 add_test(NAME ikernel6-image-test COMMAND ikernel6-image-test)
+
+add_executable(ikernel6-dylib-resolver-test src/ikernel6/dylib_resolver_test.cpp)
+target_link_libraries(ikernel6-dylib-resolver-test PRIVATE ikernel6_core)
+target_compile_options(ikernel6-dylib-resolver-test PRIVATE -Wall -Wextra -Wpedantic -UNDEBUG)
+add_test(NAME ikernel6-dylib-resolver-test COMMAND ikernel6-dylib-resolver-test)
+
+add_executable(ikernel6-dylib-loader-test src/ikernel6/dylib_loader_test.cpp)
+target_link_libraries(ikernel6-dylib-loader-test PRIVATE ikernel6_core)
+target_compile_options(ikernel6-dylib-loader-test PRIVATE -Wall -Wextra -Wpedantic -UNDEBUG)
+add_test(NAME ikernel6-dylib-loader-test COMMAND ikernel6-dylib-loader-test)
 
 add_executable(ikernel6-vfs-test src/ikernel6/vfs_test.cpp)
 target_link_libraries(ikernel6-vfs-test PRIVATE ikernel6_core)
