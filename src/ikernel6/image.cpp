@@ -21,6 +21,7 @@ constexpr std::uint32_t kLcUnixThread = 0x5u;
 constexpr std::uint32_t kLcMain = 0x80000028u;
 constexpr std::uint32_t kLcLoadDylib = 0xcu;
 constexpr std::uint32_t kLcIdDylib = 0xdu;
+constexpr std::uint32_t kLcRpath = 0x8000001cu;
 constexpr std::uint32_t kLcLoadWeakDylib = 0x80000018u;
 constexpr std::uint32_t kLcDyldInfo = 0x22u;
 constexpr std::uint32_t kLcDyldInfoOnly = 0x80000022u;
@@ -40,6 +41,7 @@ const char* load_command_name(std::uint32_t command) noexcept {
         case 0x5u: return "LC_UNIXTHREAD";
         case 0xcu: return "LC_LOAD_DYLIB";
         case 0xdu: return "LC_ID_DYLIB";
+        case 0x8000001cu: return "LC_RPATH";
         case 0x22u: return "LC_DYLD_INFO";
         case 0x80000018u: return "LC_LOAD_WEAK_DYLIB";
         case 0x80000028u: return "LC_MAIN";
@@ -640,6 +642,29 @@ bool load_armv7_executable(const std::vector<std::uint8_t>& file,
                 candidate.thread_states.push_back(state_info);
                 state_position += static_cast<std::size_t>(state_bytes);
             }
+        } else if (command == kLcRpath) {
+            if (command_size < 12u) {
+                return fail(output, error, ImageErrorCode::invalid_load_command,
+                            "LC_RPATH is shorter than its fixed header");
+            }
+            const std::uint32_t path_offset = read_u32(file, position + 8u);
+            if (path_offset < 12u || path_offset >= command_size) {
+                return fail(output, error, ImageErrorCode::invalid_load_command,
+                            "LC_RPATH string offset is outside its command");
+            }
+            const std::size_t path_start = position + path_offset;
+            const std::size_t path_limit = position + command_size;
+            std::size_t path_end = path_start;
+            while (path_end < path_limit && file[path_end] != 0u) {
+                ++path_end;
+            }
+            if (path_end == path_start || path_end == path_limit) {
+                return fail(output, error, ImageErrorCode::invalid_load_command,
+                            "LC_RPATH path is empty or not NUL-terminated");
+            }
+            candidate.rpaths.emplace_back(
+                reinterpret_cast<const char*>(file.data() + path_start),
+                path_end - path_start);
         } else if (command == kLcIdDylib ||
                    command == kLcLoadDylib || command == kLcLoadWeakDylib) {
             if (command_size < kDylibCommandSize) {
