@@ -19,13 +19,15 @@ OldiOS-Android targets iPhone4,1 / iOS 6.1.3 / build 10B329 (ARMv7). PortQuarry'
 
 The Mach-O inspector now:
 - preserves dylib install names, compatibility/current versions, and weak-load metadata;
+- accepts MH_DYLIB in inspection mode and records its LC_ID_DYLIB identity;
+- parses LC_RPATH and expands @rpath, @loader_path, and @executable_path into normalized guest RootFS path candidates;
 - validates all five `LC_DYLD_INFO` data ranges;
 - decodes classic rebase, bind, weak-bind, and lazy-bind opcode streams into bounded action records;
 - validates ULEB128/SLEB128 operands, segment indexes, symbol termination, and target ranges;
 - keeps segment indexes aligned with original `LC_SEGMENT` load-command order;
 - reports the number of decoded rebase and bind actions through the JNI inspection report.
 
-These records are inspection results only. The code does not apply relocations, resolve symbols, map dependent images, or execute dyld. Threaded bind opcodes are not supported yet.
+These records and path candidates are inspection results only. The code does not check RootFS file existence, map dependent images, apply relocations, resolve symbols, or execute dyld. Threaded bind opcodes are not supported yet.
 
 ## PortQuarry concepts worth studying
 
