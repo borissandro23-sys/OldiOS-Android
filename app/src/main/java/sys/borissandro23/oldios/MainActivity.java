@@ -237,6 +237,7 @@ public class MainActivity extends Activity {
             button(actions, "Скопировать полный отчёт", v -> copyFullDiagnosticReport());
             button(actions, "Извлечь HFSX (файлы и папки)", v -> extractHfsxRootDmg());
             button(actions, "Экспортировать dylib в Android/media", v -> exportLibrariesToMedia());
+            button(actions, "Извлечь dyld Shared Cache", v -> extractDyldSharedCache());
             button(actions, "Остановить извлечение", v -> requestStopHfsxExtraction());
             button(actions, "Скопировать отчёт извлечения", v -> copyHfsxExtractionReport());
             button(actions, "Скопировать полный отчёт HFSX", v -> copyFullHfsxExtractionReport());
@@ -940,6 +941,53 @@ public class MainActivity extends Activity {
             }
         }
         return new File(getFilesDir(), "ResourceForks");
+    }
+
+
+    private void extractDyldSharedCache() {
+        File root = new File(getFilesDir(), "firmware/rootfs-extracted");
+        File cache = new File(root,
+            "System/Library/Caches/com.apple.dyld/dyld_shared_cache_armv7");
+        if (!cache.isFile()) {
+            setStatus("Shared Cache не найден. Сначала расшифруй DMG и извлеки HFSX RootFS.");
+            return;
+        }
+        File base = null;
+        File[] mediaDirs = getExternalMediaDirs();
+        if (mediaDirs != null) {
+            for (File mediaDir : mediaDirs) {
+                if (mediaDir == null) continue;
+                File candidate = new File(mediaDir, "SharedCache");
+                if ((!candidate.exists() && candidate.mkdirs()) ||
+                    (candidate.isDirectory() && candidate.canWrite())) {
+                    base = candidate;
+                    break;
+                }
+            }
+        }
+        if (base == null) {
+            setStatus("Android/media недоступен. Shared Cache не извлечён.");
+            return;
+        }
+        final File destination = new File(base, "Extracted");
+        final File manifest = new File(base, "manifest.json");
+        final File errors = new File(base, "errors.log");
+        setStatus("Извлекаю образы из dyld_shared_cache_armv7…");
+        worker.execute(() -> {
+            try {
+                DyldSharedCacheExtractor.Result result =
+                    DyldSharedCacheExtractor.extract(cache, destination, manifest, errors);
+                setStatus("ИЗВЛЕЧЕНИЕ SHARED CACHE ЗАВЕРШЕНО\n" +
+                    "Извлечено: " + result.extracted + "\n" +
+                    "Ошибок: " + result.errors + "\n" +
+                    "Каталог: " + destination.getAbsolutePath() + "\n" +
+                    "Manifest: " + manifest.getAbsolutePath() + "\n" +
+                    "Ошибки: " + errors.getAbsolutePath() + "\n" +
+                    "Mach-O только извлечены и проверены по структуре; код не запускался.");
+            } catch (Exception e) {
+                setStatus("Ошибка Shared Cache: " + e.getMessage());
+            }
+        });
     }
 
     private void exportLibrariesToMedia() {
