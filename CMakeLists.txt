@@ -35,6 +35,7 @@ add_library(ikernel6_core STATIC
     src/ikernel6/trap.cpp
     src/ikernel6/image.cpp
     src/ikernel6/vfs.cpp
+    src/ikernel6/dylib_resolver.cpp
 )
 target_include_directories(ikernel6_core PUBLIC include)
 target_compile_options(ikernel6_core PRIVATE -Wall -Wextra -Wpedantic)
