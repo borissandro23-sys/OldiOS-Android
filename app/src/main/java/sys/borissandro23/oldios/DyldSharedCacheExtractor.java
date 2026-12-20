@@ -230,7 +230,7 @@ public final class DyldSharedCacheExtractor {
                 if (b.length < 48) throw new IOException("Short LC_DYLD_INFO");
                 for (int p = 8; p < 48; p += 8) {
                     long off = u32(b, p), size = u32(b, p + 4);
-                    long replacement = size == 0 ? 0 : linkBase + linkBase + linked.put(read(in, off, checkedInt(size, MAX_IMAGE_SIZE)));
+                    long replacement = size == 0 ? 0 : linkBase + linked.put(read(in, off, checkedInt(size, MAX_IMAGE_SIZE)));
                     put32(b, p, replacement);
                 }
             } else if (command.type == 0x26 || command.type == 0x29 ||
@@ -238,7 +238,7 @@ public final class DyldSharedCacheExtractor {
                        command.type == 0x2e) {
                 if (b.length < 16) throw new IOException("Short linkedit-data command");
                 long off = u32(b, 8), size = u32(b, 12);
-                put32(b, 8, size == 0 ? 0 : linked.put(read(in, off, checkedInt(size, MAX_IMAGE_SIZE))));
+                put32(b, 8, size == 0 ? 0 : linkBase + linked.put(read(in, off, checkedInt(size, MAX_IMAGE_SIZE))));
             } else if (command.type == 0x1d) {
                 if (b.length >= 16) { put32(b, 8, 0); put32(b, 12, 0); }
             } else if (command.type == LC_SYMTAB) {
