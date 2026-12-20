@@ -122,6 +122,7 @@ struct LoadedImage {
     std::uint32_t flags{};
     std::vector<LoadedSegment> segments;
     std::string install_name; // LC_ID_DYLIB identity for MH_DYLIB images.
+    std::vector<std::string> rpaths; // LC_RPATH entries used to expand @rpath dependencies.
     std::vector<std::string> dependencies; // Compatibility list of install names.
     std::vector<DylibDependency> dylib_dependencies;
     Armv7Context initial_context{};
