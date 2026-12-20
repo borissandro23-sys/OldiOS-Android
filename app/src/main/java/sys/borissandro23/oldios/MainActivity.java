@@ -990,7 +990,7 @@ public class MainActivity extends Activity {
                         }
                         String canonical = entry.getCanonicalPath();
                         if (!canonical.startsWith(rootPath)) { skipped++; continue; }
-                        String relative = root.toPath().relativize(entry.toPath()).toString();
+                        String relative = canonical.substring(rootPath.length());
                         File target = new File(destination, relative);
                         File parent = target.getParentFile();
                         if (parent != null && !parent.isDirectory() && !parent.mkdirs()) {
